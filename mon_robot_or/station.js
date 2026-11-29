@@ -168,11 +168,11 @@
     if (i.kind === 'mt5') throw new Error(`${i.sym} : symbole MT5 — ouvre MT5 et lance mt5_local`);
     if (TF_SEC[tf] < 60) throw new Error('unités en secondes : seulement avec les prix MT5 (lance mt5_local)');
     const base = WEB_BASE[tf], n = Math.max(10, Math.min(5000, Math.ceil(limit * TF_SEC[tf] / TF_SEC[base])));
-    const q = (i.kind === 'site' ? `market=${i.id}` : `market=x&raw=${encodeURIComponent(i.kind + ':' + i.sym)}`) + (limit > 10 ? '&full=1' : '') + (older ? `&end=${older.end * 1000 - 1}` : '');
+    const q = (i.kind === 'site' ? `market=${i.id}` + (c.src === 'web' ? '&src=web' : '') : `market=x&raw=${encodeURIComponent(i.kind + ':' + i.sym)}`) + (limit > 10 ? '&full=1' : '') + (older ? `&end=${older.end * 1000 - 1}` : '');
     let cs = await getJ(`/api/candles?tf=${base}&limit=${n}&${q}`, 60000);
     if (!Array.isArray(cs)) throw new Error('données indisponibles');
     if (base !== tf) cs = aggregate(cs, tf);
-    let label = i.kind === 'site' ? (RELAY.marches.includes(i.id) ? 'MT5 (relais)' : src.label) : KIND_TXT[i.kind];
+    let label = i.kind === 'site' ? (RELAY.marches.includes(i.id) && c.src !== 'web' ? 'MT5 (relais)' : src.label) : KIND_TXT[i.kind];
     if (cs.length > 3 && TF_SEC[tf] < 86400) { const gap = Math.min(...cs.slice(-4).map((k, j, a) => j ? k.time - a[j - 1].time : 1e12)); if (gap > TF_SEC[tf] * 1.5) label += ` (bougies ${Math.round(gap / 60)} min)`; }
     return { candles: cs, label, live: i.kind === 'binance' };
   }
@@ -1077,7 +1077,8 @@
     if (c.inst.kind === 'binance' || c.inst.kind === 'yahoo') { s.innerHTML = `<option>🌐 ${KIND_TXT[c.inst.kind]}</option>`; s.disabled = true; }
     else {
       s.disabled = false;
-      const opts = [['auto', mt5.ok ? `⚡ Auto (MT5 ${(mt5.terms.find(t => t.ok) || {}).label})` : '⚡ Auto (web)'], ...mt5.terms.map(t => [t.id, `${t.ok ? '🟢' : '🔴'} MT5 ${t.label}${t.server ? ' · ' + t.server : ''}`])];
+      const relayed = c.inst.kind === 'site' && RELAY.marches.includes(c.inst.id);
+      const opts = [['auto', mt5.ok ? `⚡ Auto (MT5 ${(mt5.terms.find(t => t.ok) || {}).label})` : relayed ? '⚡ Auto (MT5 relais)' : '⚡ Auto (web)'], ...mt5.terms.map(t => [t.id, `${t.ok ? '🟢' : '🔴'} MT5 ${t.label}${t.server ? ' · ' + t.server : ''}`])];
       if (c.inst.kind === 'site') opts.push(['web', '🌐 Web (Binance / Yahoo)']);
       if (!opts.some(o => o[0] === c.src)) opts.push([c.src, '🔴 MT5 (absent)']);
       s.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''); s.value = c.src;

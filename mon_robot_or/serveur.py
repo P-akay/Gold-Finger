@@ -141,13 +141,47 @@ def relay_candles(market, tf, limit):
     return out[-limit:] if out else None
 
 
-def candles(tf, limit, market="gold", raw=None, end=None, full=False):
+ALWAYS_OPEN = {"btc", "eth"}   # cryptos : 24 h/24, 7 j/7
+
+
+def _ny_offset(ts):
+    """Décalage de New York (s) : heure d'été du 2e dimanche de mars 2 h au 1er dimanche de novembre 2 h."""
+    y = time.gmtime(ts).tm_year
+
+    def sunday(month, n):
+        first = int(time.mktime((y, month, 1, 0, 0, 0, 0, 0, 0)) - time.timezone)
+        wd = time.gmtime(first).tm_wday
+        return first + ((6 - wd) % 7 + 7 * (n - 1)) * 86400
+    start, end = sunday(3, 2) + 7 * 3600, sunday(11, 1) + 6 * 3600   # 2 h locales en UTC
+    return -4 * 3600 if start <= ts < end else -5 * 3600
+
+
+def market_closed(ts):
+    """Or / forex / indices fermés : du vendredi 17 h au dimanche 18 h (New York) + pause quotidienne 17 h - 18 h."""
+    t = time.gmtime(ts + _ny_offset(ts))
+    wd, h = t.tm_wday, t.tm_hour   # lundi = 0
+    return (wd == 4 and h >= 17) or wd == 5 or (wd == 6 and h < 18) or (wd < 4 and h == 17)
+
+
+def candles(tf, limit, market="gold", raw=None, end=None, full=False, web=False):
+    if raw or market in ALWAYS_OPEN:
+        return _candles(tf, limit, market, raw, end, full, web)
+    # le PAXG (or sur Binance) s'échange aussi le week-end : ces bougies ne sont pas le vrai marché de l'or -> retirées.
+    # On en demande davantage à la source pour rendre quand même le nombre de bougies voulu.
+    want = max(10, min(5000 if full else 1000, int(limit)))
+    out = _candles(tf, min(5000 if full else 1000, int(want * 1.8) + 60), market, raw, end, full, web)
+    if not isinstance(out, list):
+        return out
+    return [k for k in out if not market_closed(k["time"])][-want:]
+
+
+def _candles(tf, limit, market="gold", raw=None, end=None, full=False, web=False):
     """raw = "binance:SOLUSDT" ou "yahoo:CL=F" : n'importe quel symbole de ces deux sources (onglet Graphiques)."""
     if tf not in ("1m", "5m", "15m", "1h", "4h", "1d") or (market not in MARKETS and not raw):
         raise ValueError("tf / marché")
     limit = max(10, min(5000 if full else 1000, limit))
     end = int(end) if end and str(end).isdigit() else None   # ms : bougies avant cette date (Binance)
-    if not raw:   # prix MT5 du propriétaire, s'il les relaie (sinon Binance / Yahoo comme avant)
+    if not raw and not web:   # prix MT5 du propriétaire, s'il les relaie (sinon Binance / Yahoo comme avant)
         rel = relay_candles(market, tf, limit)
         if rel is not None:
             return [] if end else rel
@@ -735,7 +769,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query)
         try:
             if u.path == "/api/candles":
-                return self.send_json(candles(q.get("tf", ["15m"])[0], int(q.get("limit", ["300"])[0]), q.get("market", ["gold"])[0], q.get("raw", [None])[0], q.get("end", [None])[0], q.get("full", ["0"])[0] == "1"))
+                return self.send_json(candles(q.get("tf", ["15m"])[0], int(q.get("limit", ["300"])[0]), q.get("market", ["gold"])[0], q.get("raw", [None])[0], q.get("end", [None])[0], q.get("full", ["0"])[0] == "1", q.get("src", [""])[0] == "web"))
             if u.path == "/api/relais":
                 live = relay_live()
                 return self.send_json({"actif": bool(live), "age": int(time.time() - live["ts"]) if live else None, "marches": sorted((live or {}).get("markets", {}).keys())})
