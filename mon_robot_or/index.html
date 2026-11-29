@@ -4,6 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gold_finger</title>
+<script>
+// Espace de données par compte : l'admin garde l'espace d'origine ; chaque membre a le sien ; les visiteurs non connectés aussi.
+// Tout le site (journal, historique, analyses, alertes, réglages) passe par localStorage / IndexedDB : on préfixe leurs noms.
+(function () {
+  var s = window.GF_SESSION || { role: 'owner' }, ns = s.role === 'owner' ? '' : (s.user ? 'u_' + s.user + '::' : 'visiteur::');
+  window.GF_NS = ns; if (!ns) return;
+  try {
+    var P = Storage.prototype, g = P.getItem, st = P.setItem, rm = P.removeItem, k = P.key, L = Object.getOwnPropertyDescriptor(P, 'length').get;
+    var mine = function (o) { var a = []; for (var j = 0; j < L.call(o); j++) { var x = k.call(o, j); if (x && x.indexOf(ns) === 0) a.push(x); } return a; };
+    P.getItem = function (x) { return g.call(this, ns + x); };
+    P.setItem = function (x, v) { return st.call(this, ns + x, v); };
+    P.removeItem = function (x) { return rm.call(this, ns + x); };
+    P.key = function (i) { var a = mine(this); return a[i] === undefined ? null : a[i].slice(ns.length); };
+    P.clear = function () { var o = this; mine(o).forEach(function (x) { rm.call(o, x); }); };
+    Object.defineProperty(P, 'length', { configurable: true, get: function () { return mine(this).length; } });
+    var op = indexedDB.open.bind(indexedDB), del = indexedDB.deleteDatabase.bind(indexedDB);
+    indexedDB.open = function (n, v) { return v === undefined ? op(ns + n) : op(ns + n, v); };
+    indexedDB.deleteDatabase = function (n) { return del(ns + n); };
+  } catch (e) { }
+})();
+</script>
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   :root { --bg:#0e1116; --card:#161b22; --line:#262d36; --txt:#e6e8eb; --mute:#8b949e; --gold:#e3b341; --up:#3fb950; --down:#f85149; --warn:#d29922; }
@@ -38,7 +59,10 @@
   td, th { padding:5px 4px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
   th { color:var(--mute); font-weight:500; }
   td.n { text-align:right; font-variant-numeric:tabular-nums; }
-  .pos { color:var(--up); } .neg { color:var(--down); } .mute { color:var(--mute); }
+  .pos { color:var(--up); } .neg { color:var(--down); } .mute { color:var(--mute); } .be { color:var(--warn); }
+  #hist details { border-left:2px solid var(--line); margin:4px 0 4px 2px; padding-left:10px; }
+  #hist summary { cursor:pointer; padding:5px 0; font-size:14px; } #hist summary .mute, #hist summary .pos, #hist summary .neg, #hist summary .be { font-size:12px; margin-left:6px; }
+  #hist details.m > summary { font-weight:700; } #hist table { width:100%; margin:2px 0 8px; }
   a { color:var(--gold); text-decoration:none; }
   .news ul { padding-left:18px; margin:0; max-height:300px; overflow:auto; } .news li { margin-bottom:8px; }
   button, select, input, textarea { font:inherit; }
@@ -58,6 +82,69 @@
   .ok { color:var(--up); } .ko { color:var(--down); }
   .strat h3 { margin:14px 0 4px; font-size:15px; color:var(--gold); } .strat p { margin:0 0 6px; }
   #lookBtn { margin-left:8px; }
+
+  /* ===================== style « MT5 (2010) » : terminal Windows 7, fenêtres grises, graphique noir ===================== */
+  body.mt5 { --bg:#d4d0c8; --card:#f0f0f0; --line:#a0a0a0; --txt:#000; --mute:#4a4a4a; --gold:#0050b0; --up:#008000; --down:#c00000; --warn:#000;
+    font:12px/1.4 Tahoma, "Segoe UI", Verdana, sans-serif; background:#d4d0c8; }
+  body.mt5 header { background:linear-gradient(#dfe9f5, #c4d5ea); border-bottom:1px solid #8ea6c4; padding:6px 12px; }
+  body.mt5 h1 { color:#1b3a6b; font-size:15px; }
+  body.mt5 #price { font-size:16px; color:#000; }
+  body.mt5 nav { background:#ece9d8; border-bottom:1px solid #919b9c; padding:4px 10px 0; gap:2px; }
+  body.mt5 nav button { background:linear-gradient(#fff, #e3e3e3); border:1px solid #919b9c; border-bottom:0; border-radius:3px 3px 0 0; color:#000; padding:5px 12px; font-size:12px; }
+  body.mt5 nav button.on { background:#fff; border-color:#7a8ea8; border-bottom:1px solid #fff; margin-bottom:-1px; font-weight:bold; }
+  body.mt5 .warn { background:#ffffe1; border:1px solid #000; border-radius:0; color:#000; }
+  body.mt5 .card { background:#fff; border:1px solid #8c8c8c; border-radius:0; padding:0 0 8px; box-shadow:1px 1px 0 #fff inset; }
+  body.mt5 .card > h2, body.mt5 .card > .row:first-child, body.mt5 .card > div.row:first-child { margin:0 0 8px; padding:4px 8px; background:linear-gradient(#f4f4f4, #d9d9d9); border-bottom:1px solid #a0a0a0; }
+  body.mt5 .card h2 { color:#000; font-size:12px; text-transform:none; letter-spacing:0; font-weight:bold; }
+  body.mt5 .card > *:not(h2):not(.row):not(#chart):not(#tvBox) { margin-left:8px; margin-right:8px; }
+  body.mt5 .card > .row:first-child h2 { margin:0; padding:0; background:none; border:0; }
+  body.mt5 #chart { background:#000; margin:0 !important; }
+  body.mt5 button, body.mt5 select, body.mt5 input, body.mt5 textarea { border-radius:3px; font-size:12px; color:#000; }
+  body.mt5 button { background:linear-gradient(#f6f6f6, #dcdcdc); border:1px solid #707070; padding:3px 10px; }
+  body.mt5 button.on, body.mt5 button.primary { background:linear-gradient(#e5f1fb, #c4e0f7); border-color:#3c7fb1; color:#000; }
+  body.mt5 input, body.mt5 select, body.mt5 textarea { background:#fff; border:1px solid #7a7a7a; }
+  body.mt5 table { font-size:12px; } body.mt5 th { background:#ece9d8; color:#000; border:1px solid #c0c0c0; }
+  body.mt5 td { border-bottom:1px solid #e3e3e3; } body.mt5 tr:nth-child(even) td { background:#f7f7f7; }
+  body.mt5 .chip { background:#f4f4f4; border-color:#a0a0a0; border-radius:2px; color:#000; }
+  body.mt5 .chip.open { color:#008000; border-color:#008000; }
+  body.mt5 #sig { font-size:20px; }
+  body.mt5 .msg.user { background:#dfe9f5; } body.mt5 .msg.model { background:#f7f7f7; }
+  body.mt5 .toast { background:#ffffe1; border:1px solid #000; border-radius:0; color:#000; box-shadow:2px 2px 0 rgba(0,0,0,.35); }
+  body.mt5 #drop { border-color:#7a7a7a; }
+  body.mt5 a { color:#0000cc; text-decoration:underline; }
+
+  /* ===================== style « Rétro (2000) » : Windows 98 / 2000, bureau bleu-vert, fenêtres en relief ===================== */
+  body.retro { --bg:#008080; --card:#c0c0c0; --line:#808080; --txt:#000; --mute:#404040; --gold:#000080; --up:#007000; --down:#b00000; --warn:#000;
+    font:12px/1.35 "MS Sans Serif", "Microsoft Sans Serif", Tahoma, Arial, sans-serif; background:#008080; }
+  body.retro header { background:#c0c0c0; border:2px solid; border-color:#fff #404040 #404040 #fff; margin:6px; padding:6px 10px; }
+  body.retro h1 { color:#000080; font-size:14px; font-family:"MS Sans Serif", Tahoma, sans-serif; }
+  body.retro #price { font-size:15px; color:#000; font-family:"Courier New", monospace; }
+  body.retro nav { background:#c0c0c0; margin:0 6px; border:2px solid; border-color:#fff #404040 #404040 #fff; padding:4px; gap:4px; }
+  body.retro nav button, body.retro button { background:#c0c0c0; color:#000; border:2px solid; border-color:#fff #404040 #404040 #fff; border-radius:0;
+    box-shadow:inset -1px -1px #808080, inset 1px 1px #dfdfdf; padding:3px 10px; font-size:12px; }
+  body.retro nav button.on, body.retro button.on, body.retro button:active { border-color:#404040 #fff #fff #404040; box-shadow:inset 1px 1px #808080; font-weight:bold; }
+  body.retro .warn { background:#ffffe1; border:1px solid #000; border-radius:0; color:#000; margin:6px; }
+  body.retro .grid, body.retro .one { padding:6px; gap:8px; }
+  body.retro .card { background:#c0c0c0; border:2px solid; border-color:#dfdfdf #404040 #404040 #dfdfdf; border-radius:0; padding:0 0 6px;
+    box-shadow:inset 1px 1px #fff, inset -1px -1px #808080; }
+  body.retro .card > h2, body.retro .card > .row:first-child { margin:2px 2px 8px; padding:3px 6px; background:linear-gradient(90deg, #000080, #1084d0); }
+  body.retro .card h2 { color:#fff; font-size:12px; font-weight:bold; text-transform:none; letter-spacing:0; }
+  body.retro .card h2 .mute, body.retro .card h2 span { color:#fff; }
+  body.retro .card > .row:first-child h2 { margin:0; padding:0; background:none; }
+  body.retro .card > .row:first-child button { padding:1px 6px; }
+  body.retro .card > *:not(h2):not(.row):not(#chart):not(#tvBox) { margin-left:6px; margin-right:6px; }
+  body.retro #chart { background:#000; margin:0 6px !important; outline:2px solid #404040; }
+  body.retro input, body.retro select, body.retro textarea { background:#fff; color:#000; border:2px solid; border-color:#404040 #fff #fff #404040; border-radius:0; font-size:12px; }
+  body.retro table { background:#fff; border:2px solid; border-color:#404040 #fff #fff #404040; font-size:12px; }
+  body.retro th { background:#c0c0c0; color:#000; border:1px solid; border-color:#fff #808080 #808080 #fff; }
+  body.retro td { border-bottom:1px solid #e0e0e0; }
+  body.retro .chip { background:#c0c0c0; color:#000; border:1px solid #808080; border-radius:0; }
+  body.retro .chip.open { color:#007000; font-weight:bold; }
+  body.retro .msg { border-radius:0; } body.retro .msg.user { background:#ffffe1; border:1px solid #808080; } body.retro .msg.model { background:#fff; border:1px solid #808080; }
+  body.retro .toast { background:#c0c0c0; color:#000; border:2px solid; border-color:#fff #404040 #404040 #fff; border-radius:0; box-shadow:2px 2px 0 #000; }
+  body.retro #drop { background:#fff; border:2px dashed #808080; color:#404040; }
+  body.retro a { color:#0000ee; text-decoration:underline; }
+  body.retro #sig { font-family:"Courier New", monospace; font-size:20px; }
   #toasts { position:fixed; right:16px; bottom:16px; display:flex; flex-direction:column; gap:8px; z-index:50; max-width:min(520px, calc(100vw - 32px)); }
   .toast { background:var(--card); border:1px solid var(--gold); border-radius:12px; padding:10px 12px; box-shadow:0 6px 24px rgba(0,0,0,.45); font-size:13px; display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; }
   .toast button { padding:3px 10px; } .toast .x { margin-left:auto; }
@@ -110,6 +197,18 @@
   .mtf3 small { display:block; color:var(--mute); font-size:11px; }
   .mtf3 b.HAUSSE { color:var(--up); } .mtf3 b.BAISSE { color:var(--down); } .mtf3 b.NEUTRE { color:var(--mute); }
   .mtf3 div.HAUSSE { background:rgba(63,185,80,.12); } .mtf3 div.BAISSE { background:rgba(248,81,73,.12); }
+  /* robot méthode 0,5 + journal */
+  .robot { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:8px; cursor:pointer; }
+  .robot:hover, tr.jlink:hover { background:rgba(227,179,65,.06); } tr.jlink { cursor:pointer; }
+  .jgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; margin-top:10px; }
+  .jcard { border:1px solid var(--line); border-radius:8px; padding:8px; cursor:pointer; display:flex; flex-direction:column; gap:4px; }
+  .jcard img { width:100%; height:130px; object-fit:cover; border-radius:6px; } .jcard .noimg { height:130px; display:flex; align-items:center; justify-content:center; border:1px dashed var(--line); border-radius:6px; }
+  img.shot { width:100%; border-radius:8px; border:1px solid var(--line); cursor:zoom-in; } figure { margin:0 0 12px; } figcaption { font-size:12px; margin-bottom:4px; }
+  .jtext { line-height:1.6; margin:10px 0; } .jev { padding-left:20px; font-size:13px; } .jev li { margin-bottom:4px; }
+  .jform { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:0 12px; } .jform input, .jform select { width:100%; }
+  .pdrop { border:2px dashed var(--line); border-radius:8px; padding:16px; text-align:center; color:var(--mute); cursor:pointer; } .pdrop.over { border-color:var(--gold); }
+  .lightbox { position:fixed; inset:0; background:rgba(0,0,0,.88); display:flex; align-items:center; justify-content:center; z-index:1000; cursor:zoom-out; padding:20px; }
+  .lightbox img { max-width:100%; max-height:100%; border-radius:6px; }
 </style>
 </head>
 <body>
@@ -121,11 +220,13 @@
   <div class="chips classic-only" id="sessionsC"></div>
   <div id="status">chargement…</div>
   <button id="logoutBtn" style="display:none" title="Se déconnecter"></button>
-  <button id="lookBtn" title="Changer l'affichage">🎨 Affichage : Classique</button>
+  <select id="lookBtn" title="Style d'affichage"><option value="classic">🎨 Classique</option><option value="pro">✨ Pro</option><option value="mt5">📈 MT5 (2010)</option><option value="retro">🖥️ Rétro (2000)</option></select>
 </header>
 <div class="chips pro-only" id="sessions"></div>
 <nav id="tabs">
   <button data-t="live" class="on">📈 Direct</button>
+  <button data-t="charts">🖥️ Graphiques</button>
+  <button data-t="journal">📓 Journal</button>
   <button data-t="chat">💬 Chat IA</button>
   <button data-t="image">📸 Analyse de graphique</button>
   <button data-t="tools">🧮 Outils</button>
@@ -139,14 +240,20 @@
   <div class="col">
     <section class="card">
       <div class="row" style="justify-content:space-between">
-        <h2 style="margin:0">Or — <span id="tfLabel">15 min</span></h2>
+        <h2 style="margin:0"><span id="tfLabel">15 min</span></h2>
         <div class="row" id="tfBtns">
           <button data-tf="5m">5M</button><button data-tf="15m" class="on">15M</button><button data-tf="1h">1H</button><button data-tf="4h">4H</button><button data-tf="1d">1D</button>
-          <button id="strictBtn" class="on" title="Mode strict (règles complètes) ou souple (score net seulement)">🎯 Strict</button>
+          <button id="strictBtn" class="on" style="display:none" title="Mode strict (règles complètes) ou souple (score net seulement)">🎯 Strict</button>
           <button id="soundBtn" title="Son à chaque nouveau signal">🔊</button>
+          <button id="robotBtn" title="Signaux du robot (méthode 0,5) : allumer / éteindre">🤖 Robot</button>
+          <button id="techBtn" title="Afficher sur le graphique : niveaux clés, zones, FVG, BOS/CHoCH">📐 Technique</button>
+          <button id="fundaBtn" title="Afficher sur le graphique : annonces économiques, dollar, sentiment">🌍 Fondamental</button>
+          <button id="kronosBtn" title="Prévision Kronos (service local sur ton PC)">🔮 Kronos</button>
         </div>
       </div>
+      <div id="fundaBar" class="mute" style="display:none;margin-top:8px;font-size:13px"></div>
       <div id="chart" style="margin-top:10px"></div>
+      <div id="techLegend" class="mute" style="display:none;margin-top:6px;font-size:12px">📐 Lignes : <span style="color:#58a6ff">veille / jour</span> · <span style="color:#bc8cff">sessions Asie / Londres</span> · <span style="color:#8b949e">sommets / creux H1, 5 jours</span> · <span style="color:#6e7681">chiffres ronds (pointillés)</span> · <span style="color:#39c5cf">FVG</span> · <span class="pos">OB</span>/<span class="neg">OB</span> · flèches = BOS / CHoCH sur l'unité du graphique. Niveaux à moins de 3 ATR H1 du prix, recalculés chaque minute.</div>
     </section>
     <section class="card">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">📊 TradingView</h2>
@@ -166,18 +273,31 @@
       <table id="scanner"></table>
     </section>
     <section class="card">
-      <h2>🎯 Signal <span class="pos pro-only inl" style="float:right;font-size:12px">● EN DIRECT</span></h2>
-      <div id="sig" class="WAIT classic-only">—</div>
-      <div id="proSig" class="pro-only"></div>
-      <div id="why" class="mute classic-only"></div>
-      <div class="lv" id="levels"></div>
-      <div class="chips" id="meta"></div>
+      <h2>🤖 Robot — méthode 0,5 <span class="pos inl" style="float:right;font-size:12px">● EN DIRECT</span></h2>
+      <div id="robotBox"><p class="mute">calcul…</p></div>
+      <div style="display:none"><div id="sig"></div><div id="proSig"></div><div id="why"></div><div id="levels"></div><div id="meta"></div></div>
       <div id="lotHint" class="mute" style="margin-top:8px;font-size:13px"></div>
+    </section>
+    <section class="card">
+      <h2>🧾 Lecture &amp; scénario</h2>
+      <div id="synthBox"><p class="mute">calcul…</p></div>
+    </section>
+    <section class="card">
+      <h2>🔮 Kronos</h2>
+      <div id="kronosBox"><p class="mute">calcul…</p></div>
+    </section>
+    <section class="card">
+      <h2>🧱 Order blocks</h2>
+      <div id="obBox"></div>
+    </section>
+    <section class="card">
+      <h2>🏦 Macro &amp; positionnement</h2>
+      <div id="macroBox"></div>
     </section>
     <section class="card">
       <h2>Historique des signaux</h2>
       <div class="stats" id="stats"></div>
-      <table id="hist"></table>
+      <div id="hist"></div>
       <p><button id="clear">Effacer l'historique</button></p>
     </section>
     <section class="card news"><h2>Calendrier (impact fort)</h2><table id="cal"></table></section>
@@ -191,9 +311,22 @@
   </div>
 </div></section>
 
+<section class="tab" id="t-charts"></section>
+
+<section class="tab" id="t-journal"><div class="one" style="max-width:1100px">
+  <section class="card">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">📓 Journal</h2>
+      <div class="row"><button data-jv="robot" class="on">🤖 Trades du robot</button><button data-jv="perso">✍️ Mes trades</button>
+        <button id="jExport" title="Télécharger une sauvegarde (trades du robot, captures, notes, tes trades)">⬇ Exporter</button>
+        <button id="jImportBtn" title="Recharger une sauvegarde">⬆ Importer</button><input id="jImport" type="file" accept=".json,application/json" style="display:none"></div></div>
+    <div id="jBody" style="margin-top:12px"></div>
+  </section>
+</div></section>
+
 <section class="tab" id="t-chat"><div class="one">
   <section class="card">
     <h2>Assistant IA</h2>
+    <p class="mute" style="font-size:13px;margin-top:-6px">Avec <b>Claude</b> (Réglages) : l'ami du marché va chercher lui-même le prix, les bougies, les zones chaudes, les confluences, les news, le calendrier, le dollar, le Fear &amp; Greed et le web. Pour qu'il raisonne mieux, choisis <b>claude-opus-5-5</b> comme modèle (plus cher que Haiku).</p>
     <div id="chatNeedKey" class="mute"></div>
     <div id="msgs"></div>
     <div class="chips" id="quick" style="margin-bottom:10px"></div>
@@ -252,6 +385,8 @@
     <div id="geminiBox"></div>
     <label>Modèle</label>
     <select id="model"><option value="">automatique (le plus récent disponible)</option></select>
+    <label>Order blocks (logique Price Action Concepts) : unité affichée dans le panneau et sur le graphique. Alertes de l'or : toujours M15 + H1 + H4 (« désactivée » coupe aussi les alertes)</label>
+    <select id="obTfSel"><option value="off">désactivée</option><option value="5m">5 min</option><option value="15m">15 min</option><option value="1h">1 heure</option><option value="4h">4 heures</option></select>
     <label>Marchés surveillés en arrière-plan (alerte même quand tu regardes un autre marché)</label>
     <div id="watchList"></div>
     <label>Confiance minimale du moteur : <b id="mcVal">70</b> %</label>
@@ -262,11 +397,20 @@
   </section>
 </div></section>
 
-<script src="marches.js"></script>
-<script src="moteur.js"></script>
-<script src="ia.js"></script>
-<script src="analyse.js"></script>
-<script src="app.js"></script>
+<script src="marches.js?v=10"></script>
+<script src="moteur.js?v=10"></script>
+<script src="ia.js?v=10"></script>
+<script src="analyse.js?v=10"></script>
+<script src="ob.js?v=10"></script>
+<script src="lecture.js?v=10"></script>
+<script src="agent.js?v=10"></script>
+<script src="methode.js?v=10"></script>
+<script src="journal.js?v=10"></script>
+<script src="app.js?v=17"></script>
+<script src="station_ind.js?v=12"></script>
+<script src="station_draw.js?v=13"></script>
+<script src="station_perso.js?v=15"></script>
+<script src="station.js?v=30"></script>
 <div id="toasts"></div>
 </body>
 </html>

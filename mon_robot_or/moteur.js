@@ -193,6 +193,20 @@
       else if (ctx.dxy < -0.3) put('Dollar (DXY)', -6 * ds, -5 * ds, `${ctx.dxy.toFixed(2)} % → ${ds < 0 ? 'soutien' : 'pression baissière'} sur ce marché`);
       else F.push({ name: 'Dollar (DXY)', score: 0, detail: `stable (${ctx.dxy.toFixed(2)} %)` });
     } else F.push({ name: 'Dollar (DXY)', score: 0, detail: 'indisponible' });
+    // Taux US (Trésor américain, quotidien) : variation sur 5 jours en points de base ; réels pour l'or/l'argent, nominaux sinon
+    const rs = ctx.ratesSign ?? 0;
+    if (ctx.rates5d != null && rs !== 0) {
+      const lab = `${ctx.ratesLabel || 'taux 10 ans'} ${ctx.rates5d > 0 ? '+' : ''}${ctx.rates5d} pb sur 5 j`;
+      if (ctx.rates5d >= 8) put('Taux US', 5 * rs, 5 * rs, `${lab} → ${rs < 0 ? 'pression baissière' : 'soutien'}`);
+      else if (ctx.rates5d <= -8) put('Taux US', -5 * rs, -5 * rs, `${lab} → ${rs < 0 ? 'soutien' : 'pression baissière'}`);
+      else F.push({ name: 'Taux US', score: 0, detail: `${lab} (stables)` });
+    } else F.push({ name: 'Taux US', score: 0, detail: rs === 0 ? 'ignoré pour ce marché' : 'indisponible' });
+    // COT (CFTC, hebdo) : position nette des spéculateurs ; extrêmes sur 3 ans = marché déjà « plein » d'un côté (lecture à contre-courant)
+    if (ctx.cotIndex != null) {
+      if (ctx.cotIndex >= 90) put('COT', -4, -4, `spéculateurs très acheteurs (indice ${ctx.cotIndex}/100) → risque de retournement`);
+      else if (ctx.cotIndex <= 10) put('COT', 4, 4, `spéculateurs très vendeurs (indice ${ctx.cotIndex}/100) → risque de retournement`);
+      else F.push({ name: 'COT', score: 0, detail: `indice ${ctx.cotIndex}/100 (pas d'extrême)` });
+    } else F.push({ name: 'COT', score: 0, detail: 'indisponible' });
     const vol = c.slice(-20).map(x => x.volume || 0), vr = vol.slice(-5).reduce((s, x) => s + x, 0) / 5, vp = (vol.slice(0, 15).reduce((s, x) => s + x, 0) / 15) || 1;
     if (vr > vp * 1.4 && vp > 0) { const upv = cl.length > 20 ? price > cl[cl.length - 21] : true; put('Volume', upv ? 4 : -4, upv ? 4 : -4, 'volume en hausse'); }
     else F.push({ name: 'Volume', score: 0, detail: 'normal' });

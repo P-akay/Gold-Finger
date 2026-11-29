@@ -15,8 +15,11 @@ Clés côté serveur (la page marche sans rien saisir, le navigateur ne les voit
 
 Lancement :  python serveur.py      puis ouvrir http://localhost:8010
 """
+import csv
 import http.server
+import io
 import json
+import math
 import os
 import re
 import socketserver
@@ -50,14 +53,17 @@ def fetch(url, ttl):
 MARKETS = {
     "gold": ("binance", "PAXGUSDT"), "silver": ("yahoo", "SI=F"), "oil": ("yahoo", "CL=F"),
     "btc": ("binance", "BTCUSDT"), "eth": ("binance", "ETHUSDT"),
-    "eurusd": ("yahoo", "EURUSD=X"), "gbpusd": ("yahoo", "GBPUSD=X"), "usdjpy": ("yahoo", "JPY=X"),
+    "eurusd": ("yahoo", "EURUSD=X"), "gbpusd": ("yahoo", "GBPUSD=X"), "audusd": ("yahoo", "AUDUSD=X"), "usdjpy": ("yahoo", "JPY=X"),
     "nas100": ("yahoo", "NQ=F"), "sp500": ("yahoo", "ES=F"), "us30": ("yahoo", "YM=F"),
 }
 YAHOO_TF = {"5m": ("5m", "5d"), "15m": ("15m", "5d"), "1h": ("1h", "60d"), "4h": ("1h", "60d"), "1d": ("1d", "2y")}
 
 
-def yahoo(symbol, tf):
-    interval, rng = YAHOO_TF[tf]
+YAHOO_FULL = {"5m": ("5m", "60d"), "15m": ("15m", "60d"), "1h": ("1h", "730d"), "4h": ("1h", "730d"), "1d": ("1d", "10y")}
+
+
+def yahoo(symbol, tf, full=False):
+    interval, rng = (YAHOO_FULL if full else YAHOO_TF)[tf]
     err = None
     for host in ("query1", "query2"):   # deux serveurs Yahoo : si l'un refuse (hébergeurs cloud), on essaie l'autre
         try:
@@ -87,10 +93,82 @@ def yahoo(symbol, tf):
     return out
 
 
-def candles(tf, limit, market="gold"):
-    if tf not in ("1m", "5m", "15m", "1h", "4h", "1d") or market not in MARKETS:
+RAW_SYM = re.compile(r"^[A-Z0-9][A-Z0-9=^.\-]{0,24}$")
+
+
+# ---------------------------------------------------------------- relais MT5 (prix MT5 du propriétaire, envoyés par mt5_local/relais.py)
+RELAY_URL = (os.environ.get("UPSTASH_REDIS_REST_URL") or os.environ.get("KV_REST_API_URL") or "").rstrip("/")
+RELAY_TOKEN = os.environ.get("KV_REST_API_READ_ONLY_TOKEN") or os.environ.get("UPSTASH_REDIS_REST_TOKEN") or os.environ.get("KV_REST_API_TOKEN") or ""
+RELAY_MAX_AGE = 180   # s : au-delà, le PC ne relaie plus -> prix web
+_RELAY = {}
+
+
+def _redis_get(key, ttl):
+    hit = _RELAY.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    req = urllib.request.Request(f"{RELAY_URL}/get/{urllib.parse.quote(key, safe='')}", headers={"Authorization": "Bearer " + RELAY_TOKEN})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        res = json.loads(r.read()).get("result")
+    val = json.loads(res) if res else None
+    _RELAY[key] = (time.time(), val)
+    return val
+
+
+def relay_live():
+    if not RELAY_URL or not RELAY_TOKEN:
+        return None
+    try:
+        live = _redis_get("gf:mt5:live", 15)
+    except Exception:
+        return None
+    return live if live and time.time() - live.get("ts", 0) <= RELAY_MAX_AGE else None
+
+
+def relay_candles(market, tf, limit):
+    """Bougies MT5 relayées (historique + dernières bougies), ou None si le relais n'est pas actif pour ce marché."""
+    live = relay_live()
+    if not live or market not in live.get("markets", {}):
+        return None
+    try:
+        hist = _redis_get(f"gf:mt5:{market}:{tf}:h", 300) or []
+    except Exception:
+        hist = []
+    rows = {b[0]: b for b in hist}
+    for b in live["markets"][market].get(tf, []):
+        rows[b[0]] = b
+    out = [dict(time=b[0], open=b[1], high=b[2], low=b[3], close=b[4], volume=b[5]) for b in sorted(rows.values())]
+    return out[-limit:] if out else None
+
+
+def candles(tf, limit, market="gold", raw=None, end=None, full=False):
+    """raw = "binance:SOLUSDT" ou "yahoo:CL=F" : n'importe quel symbole de ces deux sources (onglet Graphiques)."""
+    if tf not in ("1m", "5m", "15m", "1h", "4h", "1d") or (market not in MARKETS and not raw):
         raise ValueError("tf / marché")
-    limit = max(10, min(1000, limit))
+    limit = max(10, min(5000 if full else 1000, limit))
+    end = int(end) if end and str(end).isdigit() else None   # ms : bougies avant cette date (Binance)
+    if not raw:   # prix MT5 du propriétaire, s'il les relaie (sinon Binance / Yahoo comme avant)
+        rel = relay_candles(market, tf, limit)
+        if rel is not None:
+            return [] if end else rel
+    if raw or full or end:
+        src, sym = (raw.partition(":")[0], raw.partition(":")[2]) if raw else MARKETS[market]
+        sym = sym.upper()
+        if src not in ("binance", "yahoo") or not RAW_SYM.match(sym):
+            raise ValueError("symbole")
+        if src == "binance":
+            return binance(sym, tf, limit, end)
+        if end:
+            return []   # Yahoo : pas de pagination, tout est déjà chargé en mode « full »
+        return yahoo(sym, "15m" if tf == "1m" else tf, full=True)[-limit:]
+    if raw:
+        src, _, sym = raw.partition(":")
+        sym = sym.upper()
+        if src not in ("binance", "yahoo") or not RAW_SYM.match(sym):
+            raise ValueError("symbole")
+        if src == "binance":
+            return binance(sym, tf, limit)
+        return yahoo(sym, "15m" if tf == "1m" else tf)[-limit:]
     src, sym = MARKETS[market]
     if src == "yahoo":
         return yahoo(sym, "15m" if tf == "1m" else tf)[-limit:]
@@ -109,12 +187,49 @@ def candles(tf, limit, market="gold"):
     raise err or RuntimeError("aucune source de prix")
 
 
+def search(q):
+    """Recherche de symboles pour l'onglet Graphiques : cryptos Binance (paires USDT) + Yahoo Finance (actions, indices, futures, forex)."""
+    q = q.strip()[:30]
+    if len(q) < 1:
+        return []
+    out = []
+    try:
+        info = json.loads(fetch("https://data-api.binance.vision/api/v3/exchangeInfo?permissions=SPOT", 86400))
+        Q = re.sub(r"[^A-Z0-9]", "", q.upper())
+        hits = [x["symbol"] for x in info.get("symbols", []) if x.get("quoteAsset") == "USDT" and x.get("status") == "TRADING" and Q and x["baseAsset"].startswith(Q)]
+        hits.sort(key=lambda s: (s != Q + "USDT", len(s)))
+        out += [dict(src="binance", symbol=s, name=s[:-4] + " / USDT", type="Crypto", exch="Binance") for s in hits[:12]]
+    except Exception:
+        pass
+    try:
+        r = json.loads(fetch("https://query2.finance.yahoo.com/v1/finance/search?" + urllib.parse.urlencode({"q": q, "quotesCount": 15, "newsCount": 0}), 3600))
+        out += [dict(src="yahoo", symbol=x["symbol"], name=x.get("shortname") or x.get("longname") or x["symbol"], type=x.get("typeDisp") or x.get("quoteType", ""), exch=x.get("exchDisp", ""))
+                for x in r.get("quotes", []) if x.get("symbol") and RAW_SYM.match(x["symbol"].upper())]
+    except Exception:
+        pass
+    return out
+
+
 COINBASE = {"gold": "PAXG-USD", "btc": "BTC-USD", "eth": "ETH-USD"}
 BACKUP_YAHOO = {"gold": "GC=F", "btc": "BTC-USD", "eth": "ETH-USD"}
 
 
-def binance(sym, tf, limit):
-    raw = json.loads(fetch(f"https://data-api.binance.vision/api/v3/klines?symbol={sym}&interval={tf}&limit={limit}", 20))
+def binance(sym, tf, limit, end=None):
+    out = []
+    while limit > 0:   # Binance : 1000 bougies maximum par appel -> plusieurs pages en remontant le temps
+        n = min(1000, limit)
+        url = f"https://data-api.binance.vision/api/v3/klines?symbol={sym}&interval={tf}&limit={n}" + (f"&endTime={end}" if end else "")
+        raw = json.loads(fetch(url, 20))
+        page = _bn(raw)
+        out = page + out
+        limit -= n
+        if len(raw) < n or not page:
+            break
+        end = page[0]["time"] * 1000 - 1
+    return out
+
+
+def _bn(raw):
     return [dict(time=k[0] // 1000, open=float(k[1]), high=float(k[2]), low=float(k[3]), close=float(k[4]), volume=float(k[5]))
             for k in raw]
 
@@ -184,8 +299,137 @@ def dxy():
     return dict(price=price, change=round((price - prev) / prev * 100, 3) if prev else m.get("regularMarketChangePercent", 0))
 
 
+def fear_greed():
+    """Sentiment : Fear & Greed crypto (alternative.me, API publique gratuite).
+    Celui des actions US (CNN) n'a pas d'API publique : l'agent le cherche avec la recherche web."""
+    out = {"actions_us": "pas d'API publique : utilise web_search (CNN Fear and Greed Index)"}
+    try:
+        d = json.loads(fetch("https://api.alternative.me/fng/?limit=8", 900))["data"]
+        out["crypto"] = dict(score=int(d[0]["value"]), label=d[0]["value_classification"], hier=int(d[1]["value"]), semaine=int(d[7]["value"]))
+    except Exception as e:
+        out["crypto"] = {"erreur": str(e)[:120]}
+    return out
+
+
+# ---------------------------------------------------------------- macro : taux US, COT, GEX (sources officielles gratuites, sans clé)
+def _treasury(kind, year):
+    url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
+           f"{year}/all?type={kind}&field_tdr_date_value={year}&page&_format=csv")
+    rows = list(csv.DictReader(io.StringIO(fetch(url, 3600).decode("utf-8-sig"))))
+    return [(r["Date"], r) for r in rows]
+
+
+def taux():
+    """Taux du Trésor américain (publication officielle, fin de journée) + 10 ans en séance (Yahoo ^TNX)."""
+    y = time.gmtime().tm_year
+    real = _treasury("daily_treasury_real_yield_curve", y) + _treasury("daily_treasury_real_yield_curve", y - 1)
+    nom = _treasury("daily_treasury_yield_curve", y) + _treasury("daily_treasury_yield_curve", y - 1)
+    col = lambda rows, k: [(d, float(r[k])) for d, r in rows if r.get(k) not in (None, "", "N/A")]
+    r10, n10, n2 = col(real, "10 YR"), col(nom, "10 Yr"), col(nom, "2 Yr")
+    bp = lambda s, k: round((s[0][1] - s[k][1]) * 100) if len(s) > k else None
+    out = dict(date=r10[0][0], reel_10a=r10[0][1], reel_10a_1j_pb=bp(r10, 1), reel_10a_5j_pb=bp(r10, 5), reel_10a_20j_pb=bp(r10, 20),
+               nominal_10a=n10[0][1], nominal_10a_5j_pb=bp(n10, 5), nominal_2a=n2[0][1], nominal_2a_5j_pb=bp(n2, 5),
+               inflation_anticipee_10a=round(n10[0][1] - r10[0][1], 2))
+    try:
+        m = json.loads(fetch("https://query1.finance.yahoo.com/v8/finance/chart/%5ETNX?interval=1d&range=5d", 300))["chart"]["result"][0]["meta"]
+        prev = m.get("chartPreviousClose") or m.get("previousClose")
+        out["nominal_10a_seance"] = dict(taux=m["regularMarketPrice"], variation_pb=round((m["regularMarketPrice"] - prev) * 100) if prev else None)
+    except Exception:
+        pass
+    return out
+
+
+COT_CODES = {"gold": "088691", "silver": "084691", "oil": "067651", "eurusd": "099741", "gbpusd": "096742", "audusd": "232741", "usdjpy": "097741",
+             "sp500": "13874A", "nas100": "209742", "us30": "124603", "btc": "133741", "eth": "146021"}
+
+
+def cot(market):
+    """Rapport COT de la CFTC (hebdo, positions du mardi publiées le vendredi) : spéculateurs (non commerciaux).
+    Indice COT = où se situe la position nette actuelle entre son min (0) et son max (100) des 3 dernières années."""
+    code = COT_CODES.get(market)
+    if not code:
+        return None
+    q = urllib.parse.urlencode({"$where": f"cftc_contract_market_code='{code}'", "$order": "report_date_as_yyyy_mm_dd DESC", "$limit": "160",
+                                "$select": "report_date_as_yyyy_mm_dd,market_and_exchange_names,noncomm_positions_long_all,noncomm_positions_short_all,open_interest_all"})
+    rows = json.loads(fetch("https://publicreporting.cftc.gov/resource/6dca-aqww.json?" + q, 6 * 3600))
+    name = rows[0]["market_and_exchange_names"]
+    rows = [r for r in rows if r["market_and_exchange_names"] == name][:156]
+    net = [int(float(r["noncomm_positions_long_all"])) - int(float(r["noncomm_positions_short_all"])) for r in rows]
+    lo, hi = min(net), max(net)
+    return dict(marche=name, date=rows[0]["report_date_as_yyyy_mm_dd"][:10], net_speculateurs=net[0], variation_semaine=net[0] - net[1] if len(net) > 1 else None,
+                long=int(float(rows[0]["noncomm_positions_long_all"])), short=int(float(rows[0]["noncomm_positions_short_all"])),
+                open_interest=int(float(rows[0]["open_interest_all"])), indice_cot_3ans=round((net[0] - lo) / (hi - lo) * 100) if hi > lo else 50)
+
+
+MONTHS = {m: i for i, m in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"), 1)}
+
+
+def gex(market):
+    """GEX approximatif à partir des options Deribit (BTC / ETH seulement : source gratuite sans clé).
+    Hypothèse classique : les teneurs de marché sont acheteurs des calls (+) et vendeurs des puts (-).
+    GEX d'un strike = gamma (Black-Scholes, vol implicite de Deribit) x open interest x prix² x 1 %."""
+    cur = {"btc": "BTC", "eth": "ETH"}.get(market)
+    if not cur:
+        return None
+    data = json.loads(fetch(f"https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency={cur}&kind=option", 600))["result"]
+    now, per = time.time(), {}
+    spot = None
+    for o in data:
+        try:
+            _, exp, strike, kind = o["instrument_name"].split("-")
+            d, mo, yy = int(exp[:-5]), MONTHS[exp[-5:-2]], 2000 + int(exp[-2:])
+            t = (calendar_utc(yy, mo, d) + 8 * 3600 - now) / (365 * 86400)
+            oi, iv, s = float(o.get("open_interest") or 0), float(o.get("mark_iv") or 0) / 100, float(o.get("underlying_price") or 0)
+            if t <= 0 or t > 60 / 365 or not oi or not iv or not s:
+                continue
+            spot = spot or float(o.get("estimated_delivery_price") or s)
+            k = float(strike)
+            d1 = (math.log(s / k) + 0.5 * iv * iv * t) / (iv * math.sqrt(t))
+            g = math.exp(-d1 * d1 / 2) / math.sqrt(2 * math.pi) / (s * iv * math.sqrt(t))
+            per[k] = per.get(k, 0) + (1 if kind == "C" else -1) * g * oi * s * s * 0.01
+        except (ValueError, KeyError, ZeroDivisionError):
+            continue
+    if not per:
+        return None
+    ks = sorted(per)
+    cum, flip = 0.0, None
+    for k in ks:   # niveau où le GEX cumulé (du bas vers le haut) change de signe ≈ « zero gamma »
+        prev = cum
+        cum += per[k]
+        if flip is None and prev < 0 <= cum:
+            flip = k
+    near = [k for k in ks if spot and abs(k - spot) / spot < 0.25]
+    return dict(source="Deribit (options BTC/ETH, échéances < 60 jours)", prix=round(spot or 0, 2), gex_total_usd_par_1pct=round(sum(per.values())),
+                regime="gamma positif : mouvements plutôt freinés" if sum(per.values()) > 0 else "gamma négatif : mouvements plutôt amplifiés",
+                zero_gamma=flip, mur_calls=max(near, key=lambda k: per[k]) if near else None, mur_puts=min(near, key=lambda k: per[k]) if near else None,
+                gros_strikes=[dict(strike=k, gex=round(per[k])) for k in sorted(near, key=lambda k: -abs(per[k]))[:6]])
+
+
+def calendar_utc(y, m, d):
+    import calendar as _cal
+    return _cal.timegm((y, m, d, 0, 0, 0, 0, 0, 0))
+
+
+def macro(market):
+    out = {}
+    for k, fn in (("taux_us", taux), ("cot", lambda: cot(market)), ("gex", lambda: gex(market))):
+        try:
+            out[k] = fn()
+        except Exception as e:
+            out[k] = {"erreur": str(e)[:150]}
+    if out.get("gex") is None:
+        out["gex"] = {"indisponible": "pas de source d'options gratuite sans clé pour ce marché (seulement BTC et ETH via Deribit)"}
+    return out
+
+
 GEMINI = "https://generativelanguage.googleapis.com/v1beta/"
-STATIC = {"/index.html", "/moteur.js", "/ia.js", "/analyse.js", "/app.js", "/marches.js"}   # seuls fichiers servis (jamais la clé ni le .py)
+STATIC = {"/index.html", "/moteur.js", "/ia.js", "/analyse.js", "/app.js", "/marches.js", "/agent.js", "/ob.js", "/lecture.js", "/methode.js", "/journal.js", "/station.js", "/station_ind.js", "/station_draw.js", "/station_perso.js"}   # seuls fichiers servis (jamais la clé ni le .py)
+
+
+# Accès public : PUBLIC_ACCESS=1 -> tout le monde entre sans compte (journal, analyses, alertes gardés dans SON navigateur).
+# Le propriétaire se connecte (compte dans USERS) pour avoir les clés IA du serveur, Kronos et MT5.
+# (ACCES_PUBLIC accepté aussi : Vercel refuse le mode « secret » pour les noms qui commencent par PUBLIC_)
+PUBLIC = any(os.environ.get(k, "").strip().lower() in ("1", "true", "oui", "yes") for k in ("PUBLIC_ACCESS", "ACCES_PUBLIC"))
 
 
 def server_key():
@@ -279,6 +523,45 @@ def claude_call(req, key=None):
     return {"text": text, "model": resp.model, "sources": sources[:4]}
 
 
+TOOL_NAME = re.compile(r"[a-z_]{2,40}")
+
+
+def claude_agent(req, key=None):
+    """Un tour de l'agent marché. Le navigateur fait la boucle : il exécute les outils (données en direct)
+    et renvoie les résultats ; ici on n'appelle Claude qu'une fois par requête (court -> passe sur Vercel).
+    req = {model, system, messages:[blocs Anthropic bruts], tools:[{name, description, input_schema}], effort}
+    Renvoie {content:[blocs], stop_reason, model}."""
+    model = str(req.get("model") or "claude-haiku-5-5")
+    if not model.startswith("claude-"):
+        raise ValueError("modèle invalide")
+    tools = []
+    for t in req.get("tools", [])[:20]:   # seulement des outils "client" décrits par la page, jamais d'outil serveur arbitraire
+        if TOOL_NAME.fullmatch(str(t.get("name", ""))) and isinstance(t.get("input_schema"), dict):
+            tools.append({"name": t["name"], "description": str(t.get("description", ""))[:1500], "input_schema": t["input_schema"]})
+    tools.append({"type": "web_search_20250305" if "haiku" in model else "web_search_20260209", "name": "web_search", "max_uses": 4})
+    msgs = [m for m in req.get("messages", []) if m.get("role") in ("user", "assistant")]
+    effort = req.get("effort") if req.get("effort") in ("low", "medium", "high") else "medium"
+    kw = dict(model=model, max_tokens=16000, messages=msgs, tools=tools, output_config={"effort": effort})
+    if req.get("system"):
+        kw["system"] = str(req["system"])[:20000]
+    if model in FALLBACK_MODELS:
+        kw["betas"] = ["server-side-fallback-2026-07-01"]
+        kw["fallbacks"] = "default"
+    create = claude_client(key).beta.messages.create
+    resp = create(**kw)
+    done = []
+    for _ in range(3):  # recherche web longue : le tour est mis en pause, on le reprend
+        if resp.stop_reason != "pause_turn":
+            break
+        done += resp.content
+        kw["messages"] = msgs + [{"role": "assistant", "content": done}]
+        resp = create(**kw)
+    if resp.stop_reason == "refusal":
+        raise RuntimeError("Claude a refusé cette demande.")
+    blocks = [b.model_dump(mode="json", exclude_none=True) for b in done + list(resp.content)]
+    return {"content": blocks, "stop_reason": resp.stop_reason, "model": resp.model}
+
+
 def claude_error(e):
     """Erreurs du SDK -> (code HTTP, message clair en français)."""
     import anthropic
@@ -347,9 +630,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "") == "https" else ""
         return f"gf_session={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
 
+    def is_owner(self):
+        """Propriétaire = connecté (si des comptes existent) ; sans compte : tout le monde, sauf en accès public."""
+        if comptes.USERS:
+            return comptes.is_admin(self.session_user())
+        return not PUBLIC
+
     def guard(self, path):
         """True si la requête peut passer ; sinon la réponse (redirection / 401) est déjà envoyée."""
-        if not comptes.USERS or path in ("/login", "/api/login", "/api/sante") or self.session_user():
+        if PUBLIC or not comptes.USERS or path in ("/login", "/api/login", "/api/sante") or self.session_user():
             return True
         if path.startswith("/api/"):
             self.send_json({"error": "connexion requise"}, 401)
@@ -381,20 +670,20 @@ class H(http.server.SimpleHTTPRequestHandler):
             return
         if not self.guard(u.path):
             return
-        if u.path == "/api/claude":
-            key = self.user_claude_key() or claude_key()
+        if u.path in ("/api/claude", "/api/agent"):
+            key = self.user_claude_key() or (claude_key() if self.is_owner() else "")
             if not key:
                 return self.send_json({"error": {"message": "pas de clé Claude : mets la tienne dans Réglages"}}, 400)
             try:
                 req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 25_000_000)) or b"{}")
-                return self.send_json(claude_call(req, key))
+                return self.send_json((claude_agent if u.path == "/api/agent" else claude_call)(req, key))
             except Exception as e:
                 code, msg = claude_error(e)
                 return self.send_json({"error": {"message": msg}}, code)
         if u.path != "/api/ia/generate":
             return self.send_json({"error": "introuvable"}, 404)
-        if not server_key():
-            return self.send_json({"error": {"message": "pas de clé Gemini sur le serveur (cle_gemini.txt)"}}, 400)
+        if not server_key() or not self.is_owner():
+            return self.send_json({"error": {"message": "pas de clé Gemini disponible : mets la tienne dans Réglages"}}, 400)
         model = urllib.parse.parse_qs(u.query).get("model", [""])[0]
         if not re.fullmatch(r"[A-Za-z0-9.\-]+", model):
             return self.send_json({"error": {"message": "modèle invalide"}}, 400)
@@ -403,6 +692,12 @@ class H(http.server.SimpleHTTPRequestHandler):
 
     def log_message(self, *a):
         pass
+
+    def end_headers(self):
+        # pages et scripts : le navigateur revérifie à chaque fois -> une mise à jour du site est vue tout de suite
+        if not urllib.parse.urlparse(self.path).path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
 
     def user_claude_key(self):
         k = (self.headers.get("X-Claude-Key") or "").strip()
@@ -419,6 +714,14 @@ class H(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path == "/entrer":   # lien d'invitation personnel : connecte la personne puis l'envoie sur le site
+            tok = urllib.parse.parse_qs(u.query).get("t", [""])[0]
+            ok = bool(comptes.read_token(tok))
+            self.send_response(302)
+            if ok:
+                self.send_header("Set-Cookie", self.set_cookie(tok, comptes.SESSION_DAYS * 86400 * 12))
+            self.send_header("Location", "/" if ok else "/login"); self.send_header("Content-Length", "0"); self.end_headers()
+            return
         if u.path == "/login":
             if not comptes.USERS:
                 self.send_response(302); self.send_header("Location", "/"); self.send_header("Content-Length", "0"); self.end_headers()
@@ -432,19 +735,34 @@ class H(http.server.SimpleHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query)
         try:
             if u.path == "/api/candles":
-                return self.send_json(candles(q.get("tf", ["15m"])[0], int(q.get("limit", ["300"])[0]), q.get("market", ["gold"])[0]))
+                return self.send_json(candles(q.get("tf", ["15m"])[0], int(q.get("limit", ["300"])[0]), q.get("market", ["gold"])[0], q.get("raw", [None])[0], q.get("end", [None])[0], q.get("full", ["0"])[0] == "1"))
+            if u.path == "/api/relais":
+                live = relay_live()
+                return self.send_json({"actif": bool(live), "age": int(time.time() - live["ts"]) if live else None, "marches": sorted((live or {}).get("markets", {}).keys())})
+            if u.path == "/api/search":
+                return self.send_json(search(q.get("q", [""])[0]))
             if u.path == "/api/calendar":
                 return self.send_json(calendar())
             if u.path == "/api/news":
                 return self.send_json(news())
             if u.path == "/api/dxy":
                 return self.send_json(dxy())
+            if u.path == "/api/feargreed":
+                return self.send_json(fear_greed())
+            if u.path == "/api/macro":
+                mk = q.get("market", ["gold"])[0]
+                if mk not in MARKETS:
+                    return self.send_json({"error": "marché inconnu"}, 400)
+                return self.send_json(macro(mk))
             if u.path == "/api/sante":
                 return self.send_json(sante())
             if u.path == "/api/ia/status":
-                return self.send_json({"serverKey": bool(server_key()), "claudeKey": bool(claude_key()), "user": self.session_user() if comptes.USERS else None})
+                own = self.is_owner()
+                user = self.session_user() if comptes.USERS else None
+                return self.send_json({"serverKey": bool(server_key()) and own, "claudeKey": bool(claude_key()) and own, "user": user,
+                                       "role": "owner" if own else "member" if user else "guest", "public": PUBLIC, "login": bool(comptes.USERS)})
             if u.path == "/api/claude/models":
-                key = self.user_claude_key() or claude_key()
+                key = self.user_claude_key() or (claude_key() if self.is_owner() else "")
                 if not key:
                     return self.send_json({"error": {"message": "pas de clé Claude"}}, 400)
                 try:
@@ -453,13 +771,20 @@ class H(http.server.SimpleHTTPRequestHandler):
                     code, msg = claude_error(e)
                     return self.send_json({"error": {"message": msg}}, code)
             if u.path == "/api/ia/models":
-                if not server_key():
+                if not server_key() or not self.is_owner():
                     return self.send_json({"error": {"message": "pas de clé Gemini sur le serveur"}}, 400)
                 return self.send_raw(*gemini("models?pageSize=1000"))
         except Exception as e:
             return self.send_json({"error": str(e)}, 502)
-        if u.path == "/":
-            self.path = "/index.html"
+        if u.path in ("/", "/index.html"):
+            user = self.session_user() if comptes.USERS else None
+            sess = json.dumps({"user": user, "role": "owner" if self.is_owner() else "member" if user else "guest"})
+            with open(os.path.join(ROOT, "index.html"), encoding="utf-8") as f:
+                html = f.read().replace("<head>", f"<head><script>window.GF_SESSION={sess};</script>", 1)
+            b = html.encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(b)))
+            self.end_headers(); self.wfile.write(b)
+            return
         elif u.path not in STATIC:
             return self.send_json({"error": "introuvable"}, 404)
         return super().do_GET()

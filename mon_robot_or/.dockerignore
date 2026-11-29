@@ -1,0 +1,5 @@
+cle_gemini.txt
+cle_claude.txt
+*.txt
+!requirements.txt
+__pycache__

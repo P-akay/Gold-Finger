@@ -4,7 +4,7 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 300,
-      "includeFiles": "{index.html,app.js,moteur.js,marches.js,ia.js,analyse.js,serveur.py,comptes.py}"
+      "includeFiles": "{index.html,app.js,moteur.js,marches.js,ia.js,analyse.js,agent.js,ob.js,lecture.js,methode.js,journal.js,station.js,station_ind.js,station_draw.js,station_perso.js,serveur.py,comptes.py}"
     }
   },
   "rewrites": [

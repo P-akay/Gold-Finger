@@ -1,0 +1,13 @@
+# ne JAMAIS envoyer de clés ni de comptes sur GitHub
+cle_gemini.txt
+cle_claude.txt
+utilisateurs.txt
+*.key
+.env
+__pycache__/
+*.pyc
+
+# relais MT5 : contient le token Upstash, ne jamais publier
+mt5_local/
+relais.txt
+utilisateurs.txt

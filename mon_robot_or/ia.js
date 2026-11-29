@@ -161,5 +161,5 @@ N'invente aucun prix ni aucune news absente du contexte.`; };
     return call(key, model, { systemInstruction: { parts: [{ text: sysChat() }] }, contents, generationConfig: { temperature: 0.4 } });
   }
 
-  G.IA = { call, json, searchJSON, test, chat, ready, hasServerKey, listModels, setProvider, isClaude, setClaudeKey };
+  G.IA = { call, json, searchJSON, test, chat, ready, hasServerKey, listModels, setProvider, isClaude, setClaudeKey, claudeHeaders };
 })(window);

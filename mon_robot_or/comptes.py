@@ -45,8 +45,21 @@ def load_users():
 
 
 USERS = load_users()
-# clé qui signe les sessions : variable SESSION_SECRET (conseillé en ligne), sinon aléatoire (sessions perdues au redémarrage)
-SECRET = (os.environ.get("SESSION_SECRET") or secrets.token_hex(32)).encode()
+# Admins = comptes qui ont la main sur tout (clés IA du serveur, Kronos, MT5, robot allumé par défaut).
+# Variable ADMINS = "akram" (plusieurs : "akram,ali"). Sans ADMINS : tous les comptes sont admins (comme avant).
+ADMINS = {a.strip().lower() for a in os.environ.get("ADMINS", "").replace(";", ",").split(",") if a.strip()}
+
+
+def is_admin(uid):
+    return bool(uid) and uid in USERS and (not ADMINS or uid in ADMINS)
+# Clé qui signe les sessions. Elle doit être LA MÊME sur tous les serveurs : Vercel lance plusieurs copies de la fonction,
+# et une clé tirée au hasard par copie faisait refuser la session par les autres copies (page qui reste vide après connexion).
+#   1) variable SESSION_SECRET si elle existe ;
+#   2) sinon, dérivée des comptes (USERS est secret et identique partout) -> stable, change seulement si les comptes changent ;
+#   3) sans aucun compte, la connexion n'est de toute façon pas utilisée.
+_RAW_USERS = "\n".join(f"{k}:{v}" for k, v in sorted(USERS.items()))
+SECRET = (os.environ.get("SESSION_SECRET", "").strip()
+          or hashlib.sha256(("gold_finger-session|" + _RAW_USERS).encode()).hexdigest()).encode()
 
 
 def check(uid, pwd):
@@ -61,8 +74,8 @@ def check(uid, pwd):
         return False
 
 
-def make_token(uid):
-    exp = int(time.time()) + SESSION_DAYS * 86400
+def make_token(uid, days=SESSION_DAYS):
+    exp = int(time.time()) + int(days) * 86400
     msg = f"{uid}|{exp}".encode()
     sig = hmac.new(SECRET, msg, hashlib.sha256).hexdigest()
     return base64.urlsafe_b64encode(msg).decode() + "." + sig
@@ -96,7 +109,36 @@ def failed(ip):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "ajouter":
+    if len(sys.argv) >= 3 and sys.argv[1] == "lien":
+        # Lien d'invitation : la personne clique et elle est connectée (sans mot de passe), valable 365 jours.
+        uid = sys.argv[2].strip().lower()
+        site = (sys.argv[3] if len(sys.argv) > 3 else "https://goldfinger-two.vercel.app").rstrip("/")
+        if uid not in USERS:
+            print(f"Attention : {uid} n'est pas encore dans USERS. Ajoute d'abord cette ligne dans USERS (compte sans mot de passe) :\n  {uid}:lien\n")
+        if not os.environ.get("SESSION_SECRET"):
+            sys.exit("Il faut la MÊME variable SESSION_SECRET ici et sur Vercel (sinon le lien sera refusé). Exemple :\n"
+                     "  $env:SESSION_SECRET='<ton secret>'; python comptes.py lien " + uid)
+        print(f"\nLien personnel de {uid} (valable 365 jours, à n'envoyer qu'à lui) :\n\n{site}/entrer?t={make_token(uid, 365)}\n")
+    elif len(sys.argv) >= 4 and sys.argv[1] == "liens":
+        # Plusieurs comptes d'un coup : python comptes.py liens 1 10 [site]  -> comptes « 1 » à « 10 »
+        #                               python comptes.py liens eleve 1 10 [site] -> « eleve1 » à « eleve10 »
+        args = sys.argv[2:]
+        prefix = "" if args[0].isdigit() else args.pop(0).strip().lower()
+        a, b = int(args[0]), int(args[1])
+        site = (args[2] if len(args) > 2 else "https://goldfinger-two.vercel.app").rstrip("/")
+        if not os.environ.get("SESSION_SECRET"):
+            sys.exit("Il faut la MÊME variable SESSION_SECRET ici et sur Vercel. Exemple :\n"
+                     "  $env:SESSION_SECRET='<ton secret>'; python comptes.py liens 1 10")
+        ids = [f"{prefix}{i}" for i in range(a, b + 1)]
+        print("\n1) À AJOUTER à la fin de la valeur de USERS sur Vercel (après ta ligne admin), puis Redeploy :\n")
+        print("".join(f";{u}:lien" for u in ids))
+        print("\n2) Liens personnels (valables 365 jours) — un par personne, ne les publie pas :\n")
+        for u in ids:
+            print(f"{u} : {site}/entrer?t={make_token(u, 365)}")
+        print()
+    elif len(sys.argv) == 2 and sys.argv[1] == "secret":
+        print("\nSESSION_SECRET à mettre sur Vercel (et à garder) :\n\n" + secrets.token_hex(32) + "\n")
+    elif len(sys.argv) == 3 and sys.argv[1] == "ajouter":
         uid = sys.argv[2].strip().lower()
         p1 = getpass.getpass(f"Mot de passe pour {uid} (rien ne s'affiche, c'est normal) : ")
         p2 = getpass.getpass("Encore une fois : ")
