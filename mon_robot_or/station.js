@@ -308,6 +308,8 @@
     <select id="scSrc" title="Source des prix du graphique actif"></select>
     <select id="scTz" title="Fuseau horaire des heures affichées"></select>
     <div class="sc-sep"></div>
+    <button class="sc-b" data-a="replay" title="Replay : rejouer le marché bougie par bougie">⏪ Replay</button>
+    <button class="sc-b" data-a="pc" id="scPcBtn" title="Ton PC : service MT5, relais vers le site en ligne, Kronos (admin)" style="display:none">🖥️ PC</button>
     <button class="sc-b" data-a="alerts" title="Alertes de prix (Alt+A)">⏰ <span id="scAlN"></span></button>
     <button class="sc-b" data-a="shot" title="Capture du graphique actif">📷</button>
     <button class="sc-b" data-a="watch" title="Afficher / masquer la liste des marchés">☰ Liste</button>
@@ -320,6 +322,16 @@
     <div id="scWatchTab" title="Afficher la liste des marchés" style="display:none;width:18px;flex:none;background:var(--sc-panel);border-left:1px solid var(--sc-line);cursor:pointer;writing-mode:vertical-rl;text-align:center;font-size:11px;color:var(--sc-mute);padding-top:10px">☰ Liste des marchés</div>
   </div>
   <div class="sc-obj" id="scObj"></div>
+  <div id="scReplay" style="display:none;position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:30;background:var(--sc-panel);border:1px solid var(--sc-line);border-radius:8px;padding:5px 8px;gap:4px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.45);font-size:13px">
+    <span style="color:#ff9800;font-weight:600;padding:0 6px">⏪ Replay</span>
+    <button class="sc-b" data-r="pick" title="Choisir un autre point de départ">⏮</button>
+    <button class="sc-b" data-r="play" title="Lecture / pause (espace)">▶</button>
+    <button class="sc-b" data-r="step" title="Bougie suivante (→)">⏭</button>
+    <select id="scRpSpeed" title="Vitesse"><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
+    <label style="display:flex;gap:4px;align-items:center;padding:0 6px;white-space:nowrap"><input type="checkbox" id="scRpSync" checked> Tous les graphiques</label>
+    <span id="scRpTime" style="color:var(--sc-mute);font-variant-numeric:tabular-nums;padding:0 6px"></span>
+    <button class="sc-b" data-r="exit" title="Quitter le replay">✕</button>
+  </div>
   <div class="sc-pop" id="scPop"></div>
   <div class="sc-dlg" id="scDlg"><div id="scDlgIn"></div></div>`;
   const $ = s => root.querySelector(s);
@@ -540,6 +552,7 @@
     }
   }
   async function loadMore(P) {
+    if (P.rp) return;
     P.loadingMore = true; const id = P.loadId, c = P.cfg, first = P.candles[0].time;
     try {
       const r = await fetchCandles(c, c.tf, srcFor(c).mt5 ? 3000 : 2000, { start: P.candles.length, end: first });
@@ -555,6 +568,7 @@
     finally { if (id === P.loadId) P.loadingMore = false; }
   }
   async function live(P) {
+    if (P.rp) return;
     if (!P.visible || document.hidden || !P.candles.length || !root.classList.contains('on')) return;
     const id = P.loadId;
     try {
@@ -813,6 +827,11 @@
     if (e.button !== 0 || !P.candles.length) return;
     const p = local(P, e), A = area(P);
     if (p.x > A.w || p.y > A.h) return;
+    if (RP.pick) { own(P, e); P.wrap.style.cursor = ''; replayBegin(P, p.x); return; }
+    if (e.shiftKey && !isDrawTool(tool)) {   // Maj + glisser = règle temporaire, comme sur TradingView
+      own(P, e); const q = ptAt(P, p.x, p.y, false); if (!q) return;
+      creating = { P, d: { id: 'ruler', type: 'ruler', pts: [q, { ...q }], color: '#2962ff', w: 1 }, x: p.x, y: p.y, temp: true }; return;
+    }
     if (!isDrawTool(tool) && P.alertBoxes) {
       const b = P.alertBoxes.find(z => Math.abs(p.y - z.y) < 6 || (p.y > z.y - 9 && p.y < z.y + 9 && p.x >= z.x0 && p.x <= z.x1));
       if (b) {
@@ -852,7 +871,7 @@
         }
         creating = { P, d }; return finish();
       }
-      d.pts.push({ ...q }); creating = { P, d, x: p.x, y: p.y }; return;
+      d.pts.push({ ...q }); creating = { P, d, x: p.x, y: p.y, temp: !!T.temp }; return;
     }
     const h = hitAt(P, e);
     if (h) {
@@ -901,6 +920,7 @@
   window.addEventListener('pointerup', e => {
     if (alertDrag) { const a = alertDrag; alertDrag = null; panes.forEach(P => P.owning = false); if (a.moved) { saveAlerts(); toast(`⏰ Alerte déplacée à ${fmtP(a.P, a.a.price)}`); } else if (a.onLabel) openAlertForm(a.a, a.a); return; }
     if (zoomBox) { const P = zoomBox.P, ts = P.chart.timeScale(); if (zoomBox.x1 - zoomBox.x0 > 8) ts.setVisibleLogicalRange({ from: ts.coordinateToLogical(zoomBox.x0), to: ts.coordinateToLogical(zoomBox.x1) }); zoomBox = null; if (!WS.stay) setTool('cross'); }
+    if (creating && creating.temp) { creating = null; panes.forEach(P => P.owning = false); if (tool === 'ruler' && !WS.stay) setTool('cross'); return; }   // règle : disparaît au relâchement
     if (creating) {
       const P = creating.P, p = local(P, e), T = TOOLS[creating.d.type];
       if (creating.free) finish();
@@ -987,7 +1007,7 @@
     $('#scLeft').innerHTML = G.map(g => { const t = g.tools.includes(tool) ? tool : last(g), T = TOOLS[t]; return `<div class="sc-tb${g.tools.includes(tool) ? ' on' : ''}" data-g="${g.id}" data-t="${t}" title="${esc(T.name)} (${esc(g.name)} : clique sur › pour les ${g.tools.length} outils)">${gIcon(g, t)}${g.tools.length > 1 || g.id === 'emoji' ? `<span class="car" data-car="${g.id}" title="Tous les outils : ${esc(g.name)}">›</span>` : ''}</div>`; }).join('')
       + `<div class="sc-lsep"></div>`
       + `<div class="sc-tb${tool === 'pricerange' ? ' on' : ''}" data-t="pricerange" title="Plage de prix">${I.measure}</div>`
-      + `<div class="sc-tb${tool === 'dprange' ? ' on' : ''}" data-t="dprange" title="Mesure (prix, %, bougies, temps)">${I.ruler}</div>`
+      + `<div class="sc-tb${tool === 'ruler' ? ' on' : ''}" data-t="ruler" title="Règle : tire pour mesurer, elle disparaît quand tu relâches (ou Maj + glisser sur le graphique)">${I.ruler}</div>`
       + `<div class="sc-tb${tool === 'zoom' ? ' on' : ''}" data-t="zoom" title="Zoom : sélectionne une zone à agrandir">${I.zoom}</div>`
       + `<div class="sc-lsep"></div>`
       + `<div class="sc-tb${WS.magnet !== 'off' ? ' on' : ''}" data-a="magnet" title="Aimant : ${WS.magnet === 'off' ? 'désactivé' : WS.magnet} (colle les points aux OHLC) — clic : désactivé → faible → fort">${I.magnet}${WS.magnet === 'fort' ? '<sup style="position:absolute;right:5px;top:3px;font-size:9px">+</sup>' : ''}</div>`
@@ -1043,6 +1063,76 @@
     renderLeft();
   }
 
+  // ------------------------------------------------------------------ replay (bougie par bougie, synchronisé ou non)
+  const RP = { on: false, pick: false, T: null, play: false, timer: null, src: null };
+  const rpEl = () => $('#scReplay');
+  const rpPanes = () => (rpEl().querySelector('#scRpSync').checked ? panes.filter(Q => Q.visible && Q.candles.length) : [RP.src]).filter(Boolean);
+  function rpShow(P) {   // affiche les bougies jusqu'au temps RP.T (une UT supérieure : seulement ses bougies terminées)
+    if (!P.rp) P.rp = { full: P.candles };
+    const base = TF_SEC[RP.src.cfg.tf], sec = TF_SEC[P.cfg.tf];
+    P.candles = P.rp.full.filter(k => k.time + sec <= RP.T + base); P.times = P.candles.map(k => k.time); P.D = null;
+    setAll(P);
+  }
+  function replayStart() {
+    if (RP.on) return replayPick();
+    RP.pick = true; toast('⏪ Replay : clique sur la bougie de départ');
+    panes.forEach(P => P.wrap.style.cursor = 'col-resize');
+  }
+  function replayPick() { replayPause(); RP.pick = true; toast('Clique sur la nouvelle bougie de départ'); }
+  function replayBegin(P, x) {
+    const l = Math.round(P.chart.timeScale().coordinateToLogical(x)), full = P.rp ? P.rp.full : P.candles;
+    if (l == null || l < 5 || l >= full.length) return toast('Choisis une bougie dans l\'historique');
+    RP.pick = false; RP.on = true; RP.src = P; RP.T = full[l].time;
+    panes.forEach(Q => { if (Q.rp && !rpPanes().includes(Q)) { Q.candles = Q.rp.full; Q.times = Q.candles.map(k => k.time); Q.rp = null; Q.D = null; setAll(Q); } });
+    rpPanes().forEach(rpShow);
+    rpPanes().forEach(Q => Q.chart.timeScale().scrollToRealTime());
+    rpEl().style.display = 'flex'; rpLabel();
+  }
+  function rpLabel() { rpEl().querySelector('#scRpTime').textContent = RP.T ? fmtT(RP.src, RP.T) : ''; rpEl().querySelector('[data-r="play"]').textContent = RP.play ? '⏸' : '▶'; }
+  function replayStep() {
+    const P = RP.src; if (!P || !P.rp) return;
+    const nxt = P.rp.full.find(k => k.time > RP.T);
+    if (!nxt) { replayPause(); return toast('Fin de l\'historique : tu es revenu au présent'); }
+    RP.T = nxt.time; rpPanes().forEach(rpShow); rpLabel();
+  }
+  function replayPause() { RP.play = false; clearInterval(RP.timer); if (rpEl()) rpLabel(); }
+  function replayPlay() {
+    if (RP.play) return replayPause();
+    RP.play = true; clearInterval(RP.timer);
+    RP.timer = setInterval(replayStep, 1000 / (+rpEl().querySelector('#scRpSpeed').value || 1)); rpLabel();
+  }
+  function replayExit() {
+    replayPause(); RP.on = RP.pick = false; RP.src = null; rpEl().style.display = 'none';
+    panes.forEach(Q => { if (Q.rp) { Q.rp = null; load(Q); } });
+  }
+  rpEl().addEventListener('click', e => {
+    const b = e.target.closest('[data-r]'); if (!b) return;
+    ({ pick: replayPick, play: replayPlay, step: () => { replayPause(); replayStep(); }, exit: replayExit })[b.dataset.r]();
+  });
+  rpEl().querySelector('#scRpSpeed').onchange = () => { if (RP.play) { RP.play = false; replayPlay(); } };
+  rpEl().querySelector('#scRpSync').onchange = () => { if (RP.on && RP.src) replayBegin(RP.src, RP.src.chart.timeScale().logicalToCoordinate(RP.src.candles.length - 1)); };
+
+  // ------------------------------------------------------------------ 🖥️ PC (admin) : service MT5, relais, Kronos sur le PC du propriétaire
+  const pcCmd = c => fetch(`${MT5}/pc/${c}`, { method: 'POST', headers: { 'X-Gold-Finger': '1' } }).then(r => r.json());
+  async function openPc(st) {
+    if (!st) { try { st = await getJ(MT5 + '/pc', 8000); } catch (e) { st = null; } }
+    const dot = on => on ? '🟢' : '🔴', kr = st && st.kronos;
+    openDlg(`<div class="dh">🖥️ Mon PC<span class="x">✕</span></div><div class="body">
+      ${!st ? `<div class="row"><label>Service MT5</label><span>🔴 pas lancé sur ce PC</span></div><small style="color:var(--sc-mute)">Une seule fois : double-clique <b>mt5_local\installer_demarrage_auto.bat</b>. Le service démarrera ensuite tout seul avec Windows, et tu piloteras le reste d'ici. (Ce panneau ne marche que sur le PC où tourne MT5.)</small>` : `
+      <div class="row"><label>Service MT5</label><span>🟢 en marche ${mt5.ok ? '· ' + esc(mt5.terms.filter(t => t.ok).map(t => t.label + ' ' + (t.server || '')).join(', ')) : '· aucun MT5 connecté'}</span></div>
+      <div class="row"><label>Relais vers le site en ligne</label><span>${dot(st.relais)} ${st.relais ? 'en marche' : 'arrêté'}</span><button class="btn${st.relais ? '' : ' p'}" data-pc="relais/${st.relais ? 'arreter' : 'demarrer'}">${st.relais ? '⏹ Arrêter' : '▶ Démarrer'}</button></div>
+      ${st.relais_config ? '' : '<small style="color:#f23645">relais.txt manquant dans mt5_local (adresse + token Upstash).</small>'}
+      <div class="row"><label>Démarrer le relais avec le PC</label><input type="checkbox" data-pc="relais/auto"${st.relais_auto ? ' checked' : ''}></div>
+      ${(st.relais_log || []).length ? `<small style="color:var(--sc-mute);white-space:pre-wrap">${esc(st.relais_log.join('\n'))}</small>` : ''}
+      <div class="row"><label>Kronos (prévision IA)</label><span>${kr === 'pret' ? '🟢 prêt' : kr === 'chargement' ? '⏳ chargement…' : kr === 'absent' ? '⚪ service arrêté' : '⚪ arrêté'}</span><button class="btn${kr === 'pret' ? '' : ' p'}" data-pc="kronos/${kr === 'pret' || kr === 'chargement' ? 'arreter' : 'demarrer'}">${kr === 'pret' || kr === 'chargement' ? '⏹ Arrêter' : '▶ Démarrer'}</button></div>
+      <small style="color:var(--sc-mute)">Le relais envoie tes prix MT5 chaque minute au site en ligne (visiteurs et membres). Kronos utilise la carte graphique.</small>`}
+      </div><div class="foot"><button class="btn" data-pc="refresh">↻ Actualiser</button></div>`);
+    dlgIn.querySelectorAll('[data-pc]').forEach(b => b[b.type === 'checkbox' ? 'onchange' : 'onclick'] = async () => {
+      if (b.dataset.pc === 'refresh') return openPc();
+      b.disabled = true; try { const r = await pcCmd(b.dataset.pc); if (r.error) toast('⚠ ' + r.error); openPc(r.error ? null : r); } catch (e) { toast('Service MT5 injoignable'); openPc(); }
+    });
+  }
+
   // ------------------------------------------------------------------ menus déroulants / fenêtres
   function openPop(btn, html, onPick, side) {
     pop.innerHTML = html; pop.style.display = 'block';
@@ -1087,8 +1177,10 @@
     drawWatch();
   }
   function forPanes(kind, fn) { (WS.sync[kind] ? panes.filter(Q => Q.visible) : [P0()]).forEach(fn); }
-  function setTf(tf) { forPanes('tf', Q => { Q.cfg.tf = tf; load(Q); }); saveWs(); renderTop(); }
-  function setInst(inst) { forPanes('sym', Q => { Q.cfg.inst = clone(inst); if (inst.kind !== 'site' && Q.cfg.src === 'web') Q.cfg.src = 'auto'; Q.digits = null; Q.key = paneKey(Q); load(Q); }); sel = null; showObjBar(); saveWs(); renderTop(); }
+  function setTf(tf) {
+    if (RP.on) replayExit(); forPanes('tf', Q => { Q.cfg.tf = tf; load(Q); }); saveWs(); renderTop(); }
+  function setInst(inst) {
+    if (RP.on) replayExit(); forPanes('sym', Q => { Q.cfg.inst = clone(inst); if (inst.kind !== 'site' && Q.cfg.src === 'web') Q.cfg.src = 'auto'; Q.digits = null; Q.key = paneKey(Q); load(Q); }); sel = null; showObjBar(); saveWs(); renderTop(); }
   function setLayout(l) {
     const L = LAYOUTS.find(x => x[0] === l) || LAYOUTS[0]; WS.layout = L[0]; saveWs();
     grid.style.gridTemplateAreas = L[2];
@@ -1151,6 +1243,8 @@
     else if (a === 'ws') openWsMenu(b);
     else if (a === 'shot') shot();
     else if (a === 'alerts') openAlerts();
+    else if (a === 'replay') replayStart();
+    else if (a === 'pc') openPc();
     else if (a === 'watch') toggleWatch();
     else if (a === 'full') { if (document.fullscreenElement) document.exitFullscreen(); else root.requestFullscreen && root.requestFullscreen(); }
   });
@@ -1559,6 +1653,9 @@
   document.addEventListener('keydown', e => {
     if (!WS || !root.classList.contains('on') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || dlg.style.display === 'flex' || askEl.style.display === 'flex') return;
     const k = e.key.toLowerCase();
+    if (RP.on && e.key === ' ') { e.preventDefault(); return replayPlay(); }
+    if (RP.on && e.key === 'ArrowRight') { e.preventDefault(); replayPause(); return replayStep(); }
+    if (RP.on && e.key === 'Escape' && !creating && !sel) return replayExit();
     if (e.key === 'Escape') { if (creating && TOOLS[creating.d.type].n === -1 && creating.d.pts.length > 2) { creating.d.pts.pop(); return finish(); } setTool('cross'); sel = null; showObjBar(); closePop(); }
     else if (e.key === 'Enter' && creating && TOOLS[creating.d.type].n === -1) { creating.d.pts.pop(); finish(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { delSel(); e.preventDefault(); }
@@ -1614,6 +1711,7 @@
     grid.innerHTML = '<div style="padding:30px;color:var(--sc-mute)">Chargement de la station graphique…</div>';
     try { const st = await getJ('/api/ia/status', 8000).catch(() => ({})); ROLE = st.role || 'owner'; } catch (e) { }
     await relayCheck(); setInterval(relayCheck, 60000);
+    if (ROLE === 'owner') $('#scPcBtn').style.display = '';
     try { [LW] = await Promise.all([loadLW(), loadWorkspaces()]); }
     catch (e) { grid.innerHTML = `<div style="padding:30px;color:#f23645">Impossible de charger la station : ${esc(e.message)}</div>`; started = false; return; }
     grid.innerHTML = '';

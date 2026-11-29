@@ -172,9 +172,23 @@
     E.tag(`Objectif ${E.fmtP(tp)} (${((tp - e) / e * 100).toFixed(2)} %)${E.pip(tp - e)}`, cx, b.y + (b.y < a.y ? -12 : 12), '#089981');
     E.tag(`Stop ${E.fmtP(sl)} (${((sl - e) / e * 100).toFixed(2)} %)${E.pip(sl - e)}`, cx, c.y + (c.y > a.y ? 12 : -12), '#f23645');
     E.tag(`${long ? 'Achat' : 'Vente'} ${E.fmtP(e)} · RR ${rr.toFixed(2)}${qty ? ' · qté ' + qty.toFixed(2) : ''}`, cx, a.y, 'rgba(60,64,74,.95)');
-    // simulation : le prix a-t-il touché l'objectif ou le stop en premier ?
-    const bars = E.range(d.pts[0].t, d.pts[1].t);
-    for (const k of bars.slice(1)) { const hitTp = long ? k.h >= tp : k.l <= tp, hitSl = long ? k.l <= sl : k.h >= sl; if (hitTp || hitSl) { E.dot({ x: k.x, y: E.Y(hitSl ? sl : tp) }, 4, hitSl ? '#f23645' : '#089981'); break; } }
+    // simulation : à partir de l'entrée, le prix a-t-il touché l'objectif ou le stop en premier ?
+    const bars = E.range(d.pts[0].t, Math.max(d.pts[0].t, d.pts[1].t));
+    let res = null;
+    for (const k of bars.slice(1)) {
+      const hitTp = long ? k.h >= tp : k.l <= tp, hitSl = long ? k.l <= sl : k.h >= sl;
+      if (hitSl || hitTp) { res = { k, sl: hitSl, n: bars.indexOf(k) }; break; }   // même bougie : on compte le stop (prudent)
+    }
+    const pct = v => `${v >= 0 ? '+' : ''}${E.fmtP(v)} (${(v / e * 100).toFixed(2)} %)${E.pip(v)}`, a0 = { x: a.x, y: a.y };
+    if (res) {
+      const lvl = res.sl ? sl : tp, y = E.Y(lvl), col = res.sl ? '#f23645' : '#089981', pnl = (long ? 1 : -1) * (lvl - e), p = { x: res.k.x, y };
+      E.line(a0, p, { color: col, dash: true, w: 1.5, nohit: true }); E.dot(p, 4, col);
+      E.tag(`${res.sl ? '✕ Stop touché' : '✓ Objectif atteint'} ${pct(pnl)} · ${res.n} bougie${res.n > 1 ? 's' : ''}`, p.x, y + (y < a.y ? -14 : 14), col, 'center');
+    } else if (bars.length > 1) {   // ni objectif ni stop : résultat en cours au dernier prix
+      const k = bars[bars.length - 1], pnl = (long ? 1 : -1) * (k.c - e), p = { x: k.x, y: E.Y(k.c) }, col = pnl >= 0 ? '#089981' : '#f23645';
+      E.line(a0, p, { color: E.mute, dash: true, w: 1, nohit: true }); E.dot(p, 3, col);
+      E.tag(`En cours ${pct(pnl)} · ${bars.length - 1} bougies`, p.x, p.y + (p.y < a.y ? -14 : 14), rgba(col, 0.9), 'center');
+    }
   };
   def('long', 'Position acheteuse', '▲', 1, (E, g, d) => pos(E, g, d, true), { position: 1 });
   def('short', 'Position vendeuse', '▼', 1, (E, g, d) => pos(E, g, d, false), { position: -1 });
@@ -188,6 +202,7 @@
     const vol = E.range(Math.min(d.pts[0].t, d.pts[1].t), Math.max(d.pts[0].t, d.pts[1].t)).reduce((s, k) => s + (k.v || 0), 0);
     E.text(`${dp >= 0 ? '+' : ''}${E.fmtP(dp)} (${(dp / d.pts[0].p * 100).toFixed(2)} %)${E.pip(dp)}\n${E.bars(d.pts[0].t, d.pts[1].t)} bougies, ${E.dur(d.pts[1].t - d.pts[0].t)}${vol ? '\nVol ' + Math.round(vol).toLocaleString('fr-FR') : ''}`, (a.x + b.x) / 2, dp >= 0 ? Math.min(a.y, b.y) - 6 : Math.max(a.y, b.y) + 6, { bg: cc, color: '#fff', align: 'center', base: dp >= 0 ? 'bottom' : 'top', size: 11 });
   });
+  def('ruler', 'Règle (mesure temporaire, Maj + glisser)', '📏', 2, (E, g, d) => T.dprange.draw(E, g, d), { temp: true });
   def('barspattern', 'Motif de bougies (copie)', '⧉', 2, (E, [a, b], d) => {
     const bars = E.range(Math.min(d.pts[0].t, d.pts[1].t), Math.max(d.pts[0].t, d.pts[1].t)); if (!bars.length) return; E.rect({ x: a.x, y: E.Y(Math.max(...bars.map(k => k.h))) }, { x: b.x, y: E.Y(Math.min(...bars.map(k => k.l))) }, { dash: true, fill: 0.04 });
     const dx = Math.abs(b.x - a.x) + E.barW, dp = bars[bars.length - 1].c - bars[0].o;
