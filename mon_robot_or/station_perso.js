@@ -226,7 +226,7 @@
   IND.my_pac = {
     name: 'Price Action Concepts [LuxAlgo] — structure, OB, FVG…', cat: 'Mes indicateurs', o: true,
     inputs: [O('swingMs', 'Structure swing', 'All', MS_OPTS), O('intMs', 'Structure interne', 'All', MS_OPTS), B('iLen', 'Longueur interne', 5), B('sLen', 'Longueur swing', 50),
-      B('mtf', 'Scanner MTF (15m · 1H · 4H · 1J)', true), B('eql', 'EQH / EQL', false), B('barColor', 'Colorer les bougies selon la structure', false),
+      B('mtf', 'Afficher le tableau BAISSIER / HAUSSIER (15m · 1H · 4H · 1J)', true), B('eql', 'EQH / EQL', false), B('barColor', 'Colorer les bougies selon la structure', false),
       B('obShow', 'Order blocks internes', true), B('obNum', 'Nombre d\'order blocks', 5), B('obSwing', 'Order blocks swing', false), O('obFilter', 'Filtrer les OB par', 'None', ['None', 'BOS', 'CHoCH', 'CHoCH+']), O('obMit', 'Invalidation des OB', 'Absolute', ['Absolute', 'Middle']),
       B('obMid', 'Ligne médiane des OB', true), B('obMetric', 'Volume des OB', true), B('overlap', 'Cacher les OB qui se chevauchent', true), O('overlapM', 'Chevauchement : garder', 'Previous', ['Previous', 'Recent']),
       B('fvg', 'Fair Value Gaps', false), B('fvgNum', 'Nombre de FVG', 5), B('fvgExt', 'Prolonger les FVG (bougies)', 10), O('fvgMit', 'Invalidation des FVG', 'Close', ['Close', 'Wick']),

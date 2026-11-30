@@ -168,6 +168,7 @@
     E.rect({ x: x0, y: a.y }, { x: x1, y: b.y }, { fill: 0.22, fillColor: '#089981', stroke: false });
     E.rect({ x: x0, y: a.y }, { x: x1, y: c.y }, { fill: 0.22, fillColor: '#f23645', stroke: false });
     E.hl(a.y, x0, x1, { color: E.mute, w: 1 });
+    if (!E.active) return;   // hors survol / sélection : seulement les zones de couleur (comme TradingView)
     const rr = Math.abs(tp - e) / (Math.abs(e - sl) || 1e-12), cx = (x0 + x1) / 2, qty = d.risk && Math.abs(e - sl) ? d.risk / Math.abs(e - sl) : null;
     E.tag(`Objectif ${E.fmtP(tp)} (${((tp - e) / e * 100).toFixed(2)} %)${E.pip(tp - e)}`, cx, b.y + (b.y < a.y ? -12 : 12), '#089981');
     E.tag(`Stop ${E.fmtP(sl)} (${((sl - e) / e * 100).toFixed(2)} %)${E.pip(sl - e)}`, cx, c.y + (c.y > a.y ? 12 : -12), '#f23645');

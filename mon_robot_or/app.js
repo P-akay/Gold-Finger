@@ -45,7 +45,26 @@
     kMedS = chart.addLineSeries({ color: '#d2a8ff', lineWidth: 2, title: 'Kronos', priceLineVisible: false, lastValueVisible: true });
     kHiS = chart.addLineSeries({ color: 'rgba(210,168,255,.55)', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false });
     kLoS = chart.addLineSeries({ color: 'rgba(210,168,255,.55)', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false });
+    // volume en bas du graphique + légende OHLC en haut à gauche (affichés en mode Pro, comme TradingView)
+    volS = chart.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: true, visible: false });
+    chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+    $('chart').style.position = 'relative';
+    tvLeg = document.createElement('div'); tvLeg.id = 'tvLeg'; $('chart').appendChild(tvLeg);
+    chart.subscribeCrosshairMove(p => tvLegend(p && p.time != null ? p.time : null));
     new ResizeObserver(() => { if ($('chart').clientWidth) chart.applyOptions({ width: $('chart').clientWidth }); }).observe($('chart'));
+  }
+  let volS = null, tvLeg = null, tvCandles = [];
+  function tvLegend(t) {
+    if (!tvLeg || look !== 'pro' || !tvCandles.length) return;
+    const i = t == null ? tvCandles.length - 1 : tvCandles.findIndex(x => x.time === t);
+    const k = tvCandles[i < 0 ? tvCandles.length - 1 : i], pv = tvCandles[(i < 0 ? tvCandles.length - 1 : i) - 1];
+    const dg = k.close >= 1000 ? 2 : k.close >= 10 ? 3 : 5, f = v => (+v).toLocaleString('fr-FR', { minimumFractionDigits: dg, maximumFractionDigits: dg });
+    const ch = pv ? k.close - pv.close : k.close - k.open, pc = (pv ? pv.close : k.open) ? ch / (pv ? pv.close : k.open) * 100 : 0;
+    const col = k.close >= k.open ? '#089981' : '#f23645', v = x => `<span style="color:${col}">${x}</span>`;
+    const vol = k.volume ? (k.volume >= 1e6 ? (k.volume / 1e6).toFixed(2).replace('.', ',') + ' M' : k.volume >= 1e3 ? (k.volume / 1e3).toFixed(2).replace('.', ',') + ' K' : Math.round(k.volume)) : null;
+    tvLeg.innerHTML = `<div class="t1"><b>${esc(MK().short || MK().name)}</b> · ${esc(TFN[tf] || tf)}</div>`
+      + `<div>O${v(f(k.open))} H${v(f(k.high))} B${v(f(k.low))} C${v(f(k.close))} ${v(`${ch >= 0 ? '+' : ''}${f(ch)} (${ch >= 0 ? '+' : ''}${pc.toFixed(2).replace('.', ',')}%)`)}</div>`
+      + (vol != null ? `<div>Vol ${v(vol)}</div>` : '');
   }
 
   // ---------------------------------------------------------------- quota / news / sessions
@@ -163,7 +182,8 @@ Return ONLY one JSON object:
   // couleurs du graphique pour chaque style
   const CHART_LOOK = {
     classic: { bg: 'transparent', txt: '#8b949e', grid: '#1c2128', gs: 0, border: '#262d36', up: '#3fb950', dn: '#f85149', bu: '#3fb950', bd: '#f85149', ema: false, font: undefined },
-    pro: { bg: 'transparent', txt: '#8b949e', grid: '#1c2128', gs: 0, border: '#262d36', up: '#3fb950', dn: '#f85149', bu: '#3fb950', bd: '#f85149', ema: true, font: undefined },
+    // Pro : rendu TradingView (fond noir, vert / rouge TV, grille très discrète, volume en bas, légende OHLC)
+    pro: { bg: '#0f0f0f', txt: '#d1d4dc', grid: 'rgba(242,242,242,.06)', gs: 0, border: 'rgba(0,0,0,0)', up: '#089981', dn: '#f23645', bu: '#089981', bd: '#f23645', ema: false, font: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif' },
     // MT5 / MT4 "vert sur noir" : bougie haussière noire bordée de vert, baissière blanche, grille pointillée
     mt5: { bg: '#000000', txt: '#ffffff', grid: '#2f4f2f', gs: 1, border: '#808080', up: '#000000', dn: '#ffffff', bu: '#00ff00', bd: '#00ff00', ema: true, font: 'Tahoma, Segoe UI, sans-serif' },
     // logiciel de bourse fin des années 90 : fond noir, vert / rouge francs, police système
@@ -184,6 +204,10 @@ Return ONLY one JSON object:
       series.applyOptions({ upColor: L.up, downColor: L.dn, borderVisible: true, borderUpColor: L.bu, borderDownColor: L.bd, wickUpColor: L.bu, wickDownColor: L.bd });
       ema21S.applyOptions({ visible: L.ema, color: look === 'mt5' ? '#ff0000' : '#3b82f6' });
       ema50S.applyOptions({ visible: L.ema, color: look === 'mt5' ? '#ffff00' : '#f59e0b' });
+      const tv = look === 'pro', ch = { color: tv ? '#9598a1' : '#758696', style: 3, labelBackgroundColor: tv ? '#363a45' : '#4c525e' };
+      chart.applyOptions({ crosshair: { vertLine: ch, horzLine: ch }, layout: { fontSize: tv ? 12 : 11 } });
+      if (volS) volS.applyOptions({ visible: tv && tvCandles.some(x => x.volume) });
+      if (tvLeg) { tvLeg.style.display = tv ? 'block' : 'none'; tvLegend(null); }
     }
   }
   $('lookBtn').onchange = () => { look = $('lookBtn').value; store.set(K.look, look); applyLook(); };
@@ -351,6 +375,9 @@ Return ONLY one JSON object:
     renderPro(res, f);
     if (series) {
       series.setData(candles.map(x => ({ time: x.time, open: x.open, high: x.high, low: x.low, close: x.close })));
+      tvCandles = candles;
+      if (volS) { volS.setData(candles.map(x => ({ time: x.time, value: x.volume || 0, color: x.close >= x.open ? 'rgba(8,153,129,.5)' : 'rgba(242,54,69,.5)' }))); volS.applyOptions({ visible: look === 'pro' && candles.some(x => x.volume) }); }
+      tvLegend(null);
       const emaLine = p => { const k = 2 / (p + 1); let e = null; return candles.map((x, i) => { e = e == null ? x.close : x.close * k + e * (1 - k); return { time: x.time, value: e }; }).slice(p); };
       ema21S.setData(emaLine(21)); ema50S.setData(emaLine(50));
       drawRobotLines();
@@ -531,6 +558,106 @@ Return ONLY one JSON object:
     }
   }
 
+  // ---------------------------------------------------------------- bougie en cours en temps réel (toutes les 2 s sur le PC, 5 s en ligne)
+  let liveBusy = false;
+  async function liveCandle() {
+    if (liveBusy || window.GF_LIGHT || !series || document.hidden || !lastCandles || !lastCandles.length || !$('t-live').classList.contains('on')) return;
+    liveBusy = true;
+    const id = MK().id, t0 = tf;
+    try {
+      const cs = await api(candleUrl(tf, 3));
+      if (id !== MK().id || t0 !== tf || !Array.isArray(cs) || !cs.length) return;
+      const lastT = lastCandles[lastCandles.length - 1].time, fresh = Date.now() - dTick.at < 3000;
+      for (let k of cs) {
+        if (k.time < lastT) continue;
+        const L0 = lastCandles[lastCandles.length - 1];
+        if (fresh && k.time === L0.time) k = Object.assign({}, k, { close: L0.close, high: Math.max(k.high, L0.high), low: Math.min(k.low, L0.low) });
+        if (fresh && k.time < L0.time) continue;
+        const bar = { time: k.time, open: k.open, high: k.high, low: k.low, close: k.close };
+        if (k.time === lastCandles[lastCandles.length - 1].time) lastCandles[lastCandles.length - 1] = Object.assign({}, lastCandles[lastCandles.length - 1], k);
+        else lastCandles.push(k);
+        series.update(bar);
+        if (volS) volS.update({ time: k.time, value: k.volume || 0, color: k.close >= k.open ? 'rgba(8,153,129,.5)' : 'rgba(242,54,69,.5)' });
+      }
+      tvCandles = lastCandles;
+      const p = lastCandles[lastCandles.length - 1].close;
+      $('price').textContent = '$' + fmt(p);
+      if (scan[id]) scan[id].price = p;
+      tvLegend(null);
+    } catch (e) { } finally { liveBusy = false; }
+  }
+  setInterval(liveCandle, /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 2000 : 5000);
+
+  // flux continu des ticks de ton MT5 (propriétaire, service mt5_local sur ce PC) : chaque tick dès qu'il arrive
+  const TF_S = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+  const dTick = { es: null, key: '', at: 0, raf: 0, fails: 0, pause: 0 };
+  function directFlux() {
+    const want = window.GF_ROLE === 'owner' && !document.hidden && !window.GF_LIGHT && Date.now() > dTick.pause ? 'm:' + MK().id : '';
+    if (dTick.key === want) return;
+    if (dTick.es) { dTick.es.close(); dTick.es = null; }
+    dTick.key = want; if (!want) return;
+    const es = new EventSource('http://127.0.0.1:8766/flux?k=' + encodeURIComponent(want)); dTick.es = es; let got = false;
+    es.onmessage = e => { got = true; dTick.fails = 0; dTick.mt5At = Date.now(); try { const v = JSON.parse(e.data)[want]; if (v) onDirectTick(v); } catch (er) { } };
+    es.onerror = () => { if (!got && ++dTick.fails >= 3) { es.close(); dTick.es = null; dTick.key = ''; dTick.pause = Date.now() + 60000; } };   // pas de service MT5 ici : on réessaie dans 1 min
+  }
+  function onDirectTick(v) {
+    if (!series || !lastCandles || !lastCandles.length || !(v.bid > 0)) return;
+    const L = lastCandles[lastCandles.length - 1], sec = TF_S[tf] || 900, px = v.bid;
+    const b = sec >= 86400 ? L.time : Math.floor(v.time / sec) * sec;
+    if (b < L.time) return;
+    if (b === L.time) { L.high = Math.max(L.high, px); L.low = Math.min(L.low, px); L.close = px; }
+    else lastCandles.push({ time: b, open: px, high: px, low: px, close: px, volume: 0 });
+    dTick.at = Date.now();
+    if (!dTick.raf) { dTick.raf = 1; let done = false; const go = () => { if (done) return; done = true;
+      dTick.raf = 0; const k = lastCandles[lastCandles.length - 1];
+      series.update({ time: k.time, open: k.open, high: k.high, low: k.low, close: k.close });
+      if (volS && look === 'pro') volS.update({ time: k.time, value: k.volume || 0, color: k.close >= k.open ? 'rgba(8,153,129,.5)' : 'rgba(242,54,69,.5)' });
+      tvCandles = lastCandles; $('price').textContent = '$' + fmt(k.close);
+      tvLegend(null);
+    }; requestAnimationFrame(go); setTimeout(go, 100); }
+  }
+  setInterval(directFlux, 1000);
+
+  // mode web (sans ton MT5 ni relais) : transactions Binance en direct pour l'or (PAXG) et la crypto, reçues par le navigateur
+  const BIN_MK = { gold: 'PAXGUSDT', btc: 'BTCUSDT', eth: 'ETHUSDT' };
+  const dBin = { ws: null, sym: '', relay: [], relayAt: 0, retry: 0 };
+  async function directBinance() {
+    if (Date.now() - dBin.relayAt > 60000) { dBin.relayAt = Date.now(); try { const r = await api('/api/relais'); dBin.relay = r.actif ? r.marches || [] : []; dBin.tunnel = r.actif ? r.tunnel || null : null; dBin.tunnelKey = r.tunnel_key || ''; } catch (e) { } }
+    const id = MK().id, mt5Here = window.GF_ROLE === 'owner' && (dTick.es || Date.now() - (dTick.mt5At || 0) < 5000);
+    // prix MT5 relayés : les ticks arrivent en direct par le tunnel Cloudflare du propriétaire (si ouvert)
+    const tk = !document.hidden && !window.GF_LIGHT && !mt5Here && dBin.tunnel && dBin.relay.includes(id) ? 'm:' + id : '';
+    if (tk !== dTun.k) { dTun.k = tk; if (dTun.ctl) dTun.ctl.abort(); if (tk && !dTun.busy) directTunnel(); }
+    const want = !document.hidden && !window.GF_LIGHT && BIN_MK[id] && !mt5Here && !dBin.relay.includes(id) && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? BIN_MK[id] : '';
+    if (dBin.sym === want && (!want || (dBin.ws && dBin.ws.readyState <= 1))) return;
+    if (dBin.ws) { dBin.ws.onclose = null; dBin.ws.close(); dBin.ws = null; }
+    dBin.sym = want; if (!want || Date.now() < dBin.retry) return;
+    const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${want.toLowerCase()}@${want === 'PAXGUSDT' ? 'bookTicker' : 'aggTrade'}`);
+    ws.onmessage = e => {
+      try {
+        const m = JSON.parse(e.data), T = m.T || Date.now(), px = m.p != null ? +m.p : (+m.b + +m.a) / 2;
+        if (id === 'gold' && marketClosed(new Date(T))) return;
+        if (MK().id === id) onDirectTick({ bid: px, time: Math.floor(T / 1000) });
+      } catch (er) { }
+    };
+    ws.onclose = () => { if (dBin.ws === ws) { dBin.ws = null; dBin.retry = Date.now() + 5000; } };
+    dBin.ws = ws;
+  }
+  setInterval(directBinance, 1500);
+  const dTun = { k: '', busy: false, since: 0, ctl: null };
+  async function directTunnel() {
+    dTun.busy = true;
+    while (dTun.k && dBin.tunnel) {
+      const k = dTun.k, c = new AbortController(), to = setTimeout(() => c.abort(), 15000); dTun.ctl = c;
+      try {
+        const r = await fetch(`${dBin.tunnel}/tick?k=${encodeURIComponent(k)}&since=${dTun.since}&key=${encodeURIComponent(dBin.tunnelKey || '')}`, { signal: c.signal, cache: 'no-store' }).then(x => x.json());
+        const v = (r.ticks || {})[k];
+        if (v) { dTun.since = Math.max(dTun.since, v.ms); if ('m:' + MK().id === k) onDirectTick(v); }
+      } catch (e) { if (dTun.k === k) await new Promise(res => setTimeout(res, 3000)); }
+      clearTimeout(to);
+    }
+    dTun.busy = false;
+  }
+
   // ---------------------------------------------------------------- surveillance de tous les marchés (en arrière-plan)
   // Un marché toutes les 15 s, à tour de rôle (≈ 2-3 min par marché). Le marché affiché est géré par tick().
   // Mode news en arrière-plan : calendrier seulement (pas de recherche IA, pour ne pas vider le quota).
@@ -547,7 +674,7 @@ Return ONLY one JSON object:
     scan[id] = { price: f.price, t: now.getTime() };
   }
   async function scanTick() {
-    if (scanBusy) return;
+    if (scanBusy || window.GF_LIGHT) return;   // mode léger : les autres marchés (sans notifications) ne sont plus surveillés
     const ids = watched().filter(id => id !== MK().id && id !== NOTIFY_ID && Marches.list[id]);   // l'or : chaque minute dans tick()
     if (!ids.length) return;
     const id = ids[scanIdx++ % ids.length];

@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gold_finger</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gold_finger">
 <script>
 // Espace de données par compte : l'admin garde l'espace d'origine ; chaque membre a le sien ; les visiteurs non connectés aussi.
 // Tout le site (journal, historique, analyses, alertes, réglages) passe par localStorage / IndexedDB : on préfixe leurs noms.
@@ -172,6 +179,9 @@
   body.pro .card h2 { text-transform:none; letter-spacing:0; font-size:17px; color:var(--txt); font-weight:700; }
   body.pro button { border-radius:10px; }
   body.pro #tfBtns button.on { background:var(--gold); color:#111; border-color:var(--gold); font-weight:700; }
+  body.pro #chart { background:#0f0f0f; border:1px solid #2a2e39; border-radius:8px; height:500px; overflow:hidden; }
+  #tvLeg { display:none; position:absolute; left:10px; top:8px; z-index:3; pointer-events:none; font:12px/1.6 -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif; color:#d1d4dc; font-variant-numeric:tabular-nums; }
+  #tvLeg .t1 { font-size:14px; } #tvLeg b { font-weight:600; }
   body.pro .chip { border-radius:999px; padding:4px 12px; background:#171b24; }
   .pro-sig { text-align:center; padding:6px 0 4px; }
   .pro-sig .lbl { font-size:44px; font-weight:900; display:flex; align-items:center; justify-content:center; gap:14px; }
@@ -397,6 +407,9 @@
   </section>
 </div></section>
 
+<script src="pause.js?v=2"></script>
+<script src="sync.js?v=3"></script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { });</script>
 <script src="marches.js?v=10"></script>
 <script src="moteur.js?v=10"></script>
 <script src="ia.js?v=10"></script>
@@ -406,11 +419,11 @@
 <script src="agent.js?v=10"></script>
 <script src="methode.js?v=10"></script>
 <script src="journal.js?v=10"></script>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=26"></script>
 <script src="station_ind.js?v=12"></script>
-<script src="station_draw.js?v=14"></script>
-<script src="station_perso.js?v=15"></script>
-<script src="station.js?v=34"></script>
+<script src="station_draw.js?v=15"></script>
+<script src="station_perso.js?v=16"></script>
+<script src="station.js?v=70"></script>
 <div id="toasts"></div>
 </body>
 </html>

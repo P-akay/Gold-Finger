@@ -99,6 +99,26 @@ RAW_SYM = re.compile(r"^[A-Z0-9][A-Z0-9=^.\-]{0,24}$")
 # ---------------------------------------------------------------- relais MT5 (prix MT5 du propriétaire, envoyés par mt5_local/relais.py)
 RELAY_URL = (os.environ.get("UPSTASH_REDIS_REST_URL") or os.environ.get("KV_REST_API_URL") or "").rstrip("/")
 RELAY_TOKEN = os.environ.get("KV_REST_API_READ_ONLY_TOKEN") or os.environ.get("UPSTASH_REDIS_REST_TOKEN") or os.environ.get("KV_REST_API_TOKEN") or ""
+# synchronisation des réglages entre appareils (même base Upstash, jeton d'écriture) ;
+# sur le PC (pas de variables d'environnement) : l'adresse et le jeton de mt5_local/relais.txt
+SYNC_URL, SYNC_TOKEN = RELAY_URL, os.environ.get("KV_REST_API_TOKEN") or os.environ.get("UPSTASH_REDIS_REST_TOKEN") or ""
+if not (SYNC_URL and SYNC_TOKEN):
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mt5_local", "relais.txt"), encoding="utf-8") as _f:
+            _l = [x.strip() for x in _f if x.strip() and not x.strip().startswith("#")]
+        if len(_l) >= 2:
+            SYNC_URL, SYNC_TOKEN = _l[0].rstrip("/"), _l[1]
+    except OSError:
+        pass
+SYNC_MAX = 8_000_000   # octets
+
+
+def upstash(cmd, timeout=15):
+    req = urllib.request.Request(SYNC_URL, data=json.dumps(cmd).encode(), headers={"Authorization": "Bearer " + SYNC_TOKEN, "Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read()).get("result")
+
+
 RELAY_MAX_AGE = 180   # s : au-delà, le PC ne relaie plus -> prix web
 _RELAY = {}
 
@@ -141,6 +161,27 @@ def relay_candles(market, tf, limit):
     return out[-limit:] if out else None
 
 
+# Sur le PC du propriétaire (application de bureau / lancer.bat) : bougies prises directement dans MT5 (service mt5_local),
+# au lieu du PAXG de Binance ou du relais. Jamais sur l'hébergeur (le PC n'y est pas joignable).
+MT5_LOCAL = "http://127.0.0.1:8766"
+_MT5_DOWN = {}   # marché -> heure jusqu'à laquelle on ne redemande pas (service absent / marché absent chez le broker)
+
+
+def mt5_local_candles(market, tf, limit):
+    if os.environ.get("VERCEL") or os.environ.get("GF_NO_LOCAL_MT5") or _MT5_DOWN.get(market, 0) > time.time():
+        return None
+    try:
+        req = urllib.request.Request(f"{MT5_LOCAL}/bougies?market={market}&tf={tf}&limit={int(limit)}", headers={"Origin": "http://localhost:8010"})
+        with urllib.request.urlopen(req, timeout=4) as r:
+            out = json.loads(r.read()).get("candles") or None
+        if not out:
+            _MT5_DOWN[market] = time.time() + 60
+        return out
+    except Exception:
+        _MT5_DOWN[market] = time.time() + 30
+        return None
+
+
 ALWAYS_OPEN = {"btc", "eth"}   # cryptos : 24 h/24, 7 j/7
 
 
@@ -181,7 +222,10 @@ def _candles(tf, limit, market="gold", raw=None, end=None, full=False, web=False
         raise ValueError("tf / marché")
     limit = max(10, min(5000 if full else 1000, limit))
     end = int(end) if end and str(end).isdigit() else None   # ms : bougies avant cette date (Binance)
-    if not raw and not web:   # prix MT5 du propriétaire, s'il les relaie (sinon Binance / Yahoo comme avant)
+    if not raw and not web:   # prix MT5 : d'abord MT5 sur ce PC, sinon le relais du propriétaire, sinon Binance / Yahoo comme avant
+        loc = mt5_local_candles(market, tf, limit)
+        if loc is not None:
+            return [] if end else loc
         rel = relay_candles(market, tf, limit)
         if rel is not None:
             return [] if end else rel
@@ -457,7 +501,7 @@ def macro(market):
 
 
 GEMINI = "https://generativelanguage.googleapis.com/v1beta/"
-STATIC = {"/index.html", "/moteur.js", "/ia.js", "/analyse.js", "/app.js", "/marches.js", "/agent.js", "/ob.js", "/lecture.js", "/methode.js", "/journal.js", "/station.js", "/station_ind.js", "/station_draw.js", "/station_perso.js"}   # seuls fichiers servis (jamais la clé ni le .py)
+STATIC = {"/index.html", "/moteur.js", "/ia.js", "/analyse.js", "/app.js", "/marches.js", "/agent.js", "/ob.js", "/lecture.js", "/methode.js", "/journal.js", "/station.js", "/station_ind.js", "/station_draw.js", "/station_perso.js", "/pause.js", "/sync.js", "/sw.js", "/manifest.json", "/icon-192.png", "/icon-512.png", "/icon-maskable.png", "/apple-touch-icon.png"}   # seuls fichiers servis (jamais la clé ni le .py)
 
 
 # Accès public : PUBLIC_ACCESS=1 -> tout le monde entre sans compte (journal, analyses, alertes gardés dans SON navigateur).
@@ -664,6 +708,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "") == "https" else ""
         return f"gf_session={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
 
+    def sync_key(self):
+        if self.is_owner():
+            return "gf:sync:owner"
+        u = self.session_user() if comptes.USERS else None
+        return f"gf:sync:u:{u}" if u else None
+
     def is_owner(self):
         """Propriétaire = connecté (si des comptes existent) ; sans compte : tout le monde, sauf en accès public."""
         if comptes.USERS:
@@ -704,6 +754,23 @@ class H(http.server.SimpleHTTPRequestHandler):
             return
         if not self.guard(u.path):
             return
+        if u.path == "/api/sync":
+            k = self.sync_key()
+            if not k:
+                return self.send_json({"error": "connecte-toi pour synchroniser"}, 403)
+            if not (SYNC_URL and SYNC_TOKEN):
+                return self.send_json({"error": "pas de base de synchronisation"}, 503)
+            n = int(self.headers.get("Content-Length", 0))
+            if n > SYNC_MAX:
+                return self.send_json({"error": "trop gros"}, 413)
+            try:
+                d = json.loads(self.rfile.read(n) or b"{}")
+                if not isinstance(d, dict) or not isinstance(d.get("data"), dict) or not isinstance(d.get("ts"), (int, float)):
+                    return self.send_json({"error": "format"}, 400)
+                upstash(["SET", k, json.dumps({"ts": d["ts"], "data": d["data"]}, separators=(",", ":"))])
+                return self.send_json({"ok": True, "ts": d["ts"]})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 502)
         if u.path in ("/api/claude", "/api/agent"):
             key = self.user_claude_key() or (claude_key() if self.is_owner() else "")
             if not key:
@@ -770,9 +837,23 @@ class H(http.server.SimpleHTTPRequestHandler):
         try:
             if u.path == "/api/candles":
                 return self.send_json(candles(q.get("tf", ["15m"])[0], int(q.get("limit", ["300"])[0]), q.get("market", ["gold"])[0], q.get("raw", [None])[0], q.get("end", [None])[0], q.get("full", ["0"])[0] == "1", q.get("src", [""])[0] == "web"))
+            if u.path == "/api/sync":
+                k = self.sync_key()
+                if not k:
+                    return self.send_json({"error": "connecte-toi pour synchroniser"}, 403)
+                if not (SYNC_URL and SYNC_TOKEN):
+                    return self.send_json({"error": "pas de base de synchronisation"}, 503)
+                try:
+                    v = upstash(["GET", k])
+                    return self.send_json(json.loads(v) if v else {"ts": 0})
+                except Exception as e:
+                    return self.send_json({"error": str(e)}, 502)
             if u.path == "/api/relais":
                 live = relay_live()
-                return self.send_json({"actif": bool(live), "age": int(time.time() - live["ts"]) if live else None, "marches": sorted((live or {}).get("markets", {}).keys())})
+                tun = (live or {}).get("tunnel") or ""
+                own = self.is_owner() and re.match(r"^https://[a-z0-9-]+\.trycloudflare\.com$", tun)   # tunnel (ticks en direct) : admin seulement
+                return self.send_json({"actif": bool(live), "age": int(time.time() - live["ts"]) if live else None, "marches": sorted((live or {}).get("markets", {}).keys()),
+                                       "tunnel": tun if own else None, "tunnel_key": (live or {}).get("tunnel_key") if own else None})
             if u.path == "/api/search":
                 return self.send_json(search(q.get("q", [""])[0]))
             if u.path == "/api/calendar":
