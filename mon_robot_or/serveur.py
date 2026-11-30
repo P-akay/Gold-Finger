@@ -501,7 +501,7 @@ def macro(market):
 
 
 GEMINI = "https://generativelanguage.googleapis.com/v1beta/"
-STATIC = {"/index.html", "/moteur.js", "/ia.js", "/analyse.js", "/app.js", "/marches.js", "/agent.js", "/ob.js", "/lecture.js", "/methode.js", "/journal.js", "/station.js", "/station_ind.js", "/station_draw.js", "/station_perso.js", "/pause.js", "/sync.js", "/sw.js", "/manifest.json", "/icon-192.png", "/icon-512.png", "/icon-maskable.png", "/apple-touch-icon.png"}   # seuls fichiers servis (jamais la clé ni le .py)
+STATIC = {"/index.html", "/moteur.js", "/ia.js", "/analyse.js", "/app.js", "/marches.js", "/agent.js", "/ob.js", "/lecture.js", "/methode.js", "/journal.js", "/station.js", "/station_ind.js", "/station_draw.js", "/station_perso.js", "/pause.js", "/sync.js", "/sw.js", "/manifest.json", "/icon-192.png", "/icon-512.png", "/icon-maskable.png", "/apple-touch-icon.png", "/.well-known/assetlinks.json"}   # seuls fichiers servis (jamais la clé ni le .py)
 
 
 # Accès public : PUBLIC_ACCESS=1 -> tout le monde entre sans compte (journal, analyses, alertes gardés dans SON navigateur).
